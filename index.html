@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111329">
+<title>回身取剑 · 八层魔塔</title>
+<link rel="icon" href="assets/bell.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute"><defs>
+<symbol id="volume" viewBox="0 0 24 24"><path d="M2 9H6L11 4V20L6 15H2Z" fill="currentColor" stroke="none"/><path d="M15 8Q19 12 15 16M18 4Q26 12 18 20"/></symbol>
+<symbol id="mute" viewBox="0 0 24 24"><path d="M2 9H6L11 4V20L6 15H2Z" fill="currentColor" stroke="none"/><path d="M16 9L22 15M16 15L22 9"/></symbol>
+<symbol id="helpIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 5 2.25L12 13v1M12 16.5v1.5"/></symbol>
+<symbol id="eye" viewBox="0 0 24 24"><path d="M1 12Q12 -4 23 12Q12 28 1 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="foot" viewBox="0 0 24 24"><path d="M4 14C-1 4 8 0 10 8l-1 6zm1 2h4v3H5zm10 2c-2-9 2-14 5-11s3 7 0 11zm0 2h4v3h-4z" stroke="none" fill="currentColor"/></symbol>
+<symbol id="scroll" viewBox="0 0 24 24"><path d="M6 3H20V17A4 4 0 0 1 16 21H6M6 3A3 3 0 0 0 3 6V8H7M7 3V16M3 16H13C13 20 15 21 16 21H6Q3 21 3 16ZM10 7H17M10 11H16"/></symbol>
+<symbol id="move" viewBox="0 0 24 24"><path d="M5 15L12 8L19 15" stroke-width="3"/></symbol>
+<symbol id="cursor" viewBox="0 0 24 24"><path d="M4 2L8 20L12 15L17 21L20 18L15 13L21 10Z"/></symbol>
+</defs></svg>
+<main id="world">
+<header>
+  <div class="wordmark"><img src="assets/bell.png" alt=""><h1>回身取剑</h1></div>
+  <nav aria-label="游戏设置">
+    <button id="glide" class="tool" aria-pressed="true" aria-label="按住方向键连走" title="按住连走，松开即停 (G)"><svg viewBox="0 0 24 24"><path d="m4 5 7 7-7 7m9-14 7 7-7 7"/></svg><span>连走</span></button>
+    <button id="showLoss" class="tool" aria-pressed="true" aria-label="战损和攻击临界值" title="显示或隐藏损血和攻击临界值 (V)"><svg><use href="#eye"/></svg><span>战损</span></button>
+    <button id="sound" class="tool" aria-pressed="true" aria-label="音效" title="音效 (M)"><svg><use href="#volume"/></svg></button>
+    <button id="help" class="tool" aria-label="玩法说明" title="玩法说明 (H)"><svg><use href="#helpIcon"/></svg></button>
+  </nav>
+</header>
+<div class="layout">
+  <section class="panel floor" aria-label="楼层">
+    <strong id="floorNo">1F</strong><span class="divline"></span><h2 id="floorName">钟楼门厅</h2>
+    <span class="diamonds" aria-label="共八层"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+    <span class="steps small"><svg><use href="#foot"/></svg><b data-steps>0</b> 步</span>
+  </section>
+  <section class="mapFrame" aria-label="游戏地图">
+    <div class="rim"></div>
+    <div class="tiles">
+      <canvas width="728" height="728" id="map" tabindex="0" aria-label="13 乘 13 魔塔地图，点按目标或用方向键移动"></canvas>
+      <div id="badges"></div>
+      <div id="tip" hidden></div>
+    </div>
+    <i class="corner"></i><i class="corner"></i><i class="corner"></i><i class="corner"></i>
+    <div id="toast" role="status" hidden></div>
+    <div id="rise" role="status" hidden></div>
+  </section>
+  <section class="panel status" aria-label="勇士属性">
+    <div class="role"><div class="portrait"><i data-s="P"></i></div><b>勇士</b>
+      <span class="steps"><svg><use href="#foot"/></svg><b data-steps>0</b> 步</span></div>
+    <div class="health"><div class="row"><i data-s="heart"></i><span>生命</span><strong id="hp">260</strong></div>
+      <div class="track"><div id="bar"></div></div>
+    </div>
+    <div class="power">
+      <div class="row"><i data-s="S"></i><span>攻击</span><strong id="atk">10</strong></div>
+      <div class="row"><i data-s="H"></i><span>防御</span><strong id="def">5</strong></div>
+    </div>
+    <div class="keyring">
+      <div class="row" title="黄钥匙"><i data-s="K"></i><span>黄钥匙</span><strong id="keys">0</strong></div>
+      <div class="row chapter" title="蓝钥匙"><i data-s="i_b"></i><span>蓝</span><strong id="blue">0</strong></div>
+      <div class="row chapter" title="红钥匙"><i data-s="i_r"></i><span>红</span><strong id="red">0</strong></div>
+    </div>
+    <div class="relics chapter">
+      <div class="row" title="收集三枚钟印打开王座"><i data-s="bell"></i><span>钟印</span><strong><b id="seals">0</b>/3</strong></div>
+      <div class="growth" role="group" aria-label="等级和累计经验">
+        <div><b id="level">Lv.1</b> <span id="xp">0/4</span></div>
+        <div class="xtrack"><div id="xfill"></div></div>
+      </div>
+    </div>
+  </section>
+  <section class="actions" aria-label="游戏操作">
+    <button id="book" title="怪物图鉴 (B)"><i data-s="book"></i>怪物图鉴</button>
+    <button id="saves" title="存档管理 (P)"><i data-s="disk"></i>存档管理</button>
+    <button id="undo" title="撤销上一次操作 (Z)"><i data-s="undo"></i>撤销</button>
+    <button id="reset" title="重新开始"><i data-s="reset"></i>重新开始</button>
+  </section>
+  <section class="panel journal">
+    <div class="logtitle"><svg><use href="#scroll"/></svg><h3>冒险日志</h3><b></b><span id="guardCost" hidden></span></div>
+    <ol id="log" aria-live="polite"></ol>
+  </section>
+  <div class="pad" aria-label="移动">
+    <button data-dir="up" aria-label="向上"><svg><use href="#move"/></svg></button>
+    <button data-dir="left" aria-label="向左"><svg><use href="#move"/></svg></button>
+    <button data-dir="down" aria-label="向下"><svg><use href="#move"/></svg></button>
+    <button data-dir="right" aria-label="向右"><svg><use href="#move"/></svg></button>
+  </div>
+</div>
+<footer><span><svg><use href="#cursor"/></svg>点击地图寻路</span><span><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> 移动</span><span><kbd>Z</kbd> 撤销</span><span class="legend"><b>+攻</b> 临界 <b class="counter">×次</b> 反击 <b class="loss">数值</b> 损血</span></footer>
+</main>
+<dialog id="modal" aria-labelledby="dialogTitle"><div class="dhead"><h2 id="dialogTitle"></h2><button id="close" aria-label="关闭">×</button></div><div id="content"></div></dialog>
+<script src="engine.js"></script>
+<script src="game.js"></script>
+</body>
+</html>

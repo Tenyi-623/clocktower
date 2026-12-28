@@ -1,0 +1,611 @@
+(() => {
+'use strict';
+const $=s=>document.querySelector(s), all=s=>Array.from(document.querySelectorAll(s));
+const map=$('#map'), ctx=map.getContext('2d'), modal=$('#modal'), content=$('#content');
+const {maps,initial,migrate,path,step,damage,critical,counters,tile,enemies,names,floors:labels}=Tower;
+const images=['assets/figures.png','assets/floor1.png','assets/floor2.png','assets/floor3.png','assets/floor4.png','assets/floor5.png','assets/floor6.png','assets/floor7.png','assets/floor8.png','assets/extra.png'].map(src=>{const img=new Image();img.src=src;return img});
+const codes='P K D r S H p T B J A W L R X bell b heart book disk undo reset U V'.split(' ');
+const extra=['m_a','m_e','m_f','m_h','m_o','m_p','m_q','i_S5','i_S10','i_H5','i_H10',
+ 'i_a1','i_a2','i_a3','i_d1','i_d2','i_d3','i_st','i_sf','i_sm','i_b','i_r','blueDoor','redDoor','final'];
+const doors={D:['keys','黄'],blueDoor:['blue','蓝'],redDoor:['red','红'],final:['seals','印']};
+const tutorialGems={r:'i_a2',b:'i_d2',S:'i_a3',H:'i_d3'};
+const art=k=>k==='i_y'?'K':k.startsWith('i_h')?'p':enemies[k]?.art||k;
+// 西廊也有重甲鸣钟兽。只有六楼北闸的同种怪物守楼梯。
+const isGuard=(k,f=s.f)=>f!==7&&enemies[k]?.gate;
+const strategy=[
+ '黄钥匙够开三扇门。先比较两边宝石能省多少血。',
+ '大蓝宝石下方还有一把黄钥匙，记得回看东侧的血瓶。',
+ '左右两条走廊都通往领主。拿到宝石后也可以先下楼。',
+ '潮汐剑盾都能拿。浸水库的蓝宝石也可以留到回程。',
+ '鼓风房加攻，废料堆加防。炉印旁的红钥匙通向六楼支路。',
+ '两扇红门先选一扇。水银井守卫怕高攻，断流槽适合高防。',
+ '矿印旁有红钥匙，可回六楼。锁链刀客在 55 攻时少反击一次。',
+ '西廊看防御，东廊看攻击。王座两侧共能补 40 血。'
+];
+const dirs={up:[0,-1],left:[-1,0],down:[0,1],right:[1,0]};
+const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const stamp=(x,y)=>String.fromCharCode(65+x)+(y+1);
+const emblem=k=>'<i data-s="'+k+'"></i>';
+const paintIcons=()=>all('[data-s]').forEach(el=>{
+ const id=art(el.dataset.s),ext=extra.includes(id),list=ext?extra:codes;
+ el.classList.toggle('extra',ext);
+ el.style.backgroundSize=list.length*100+'% 100%';
+ el.style.backgroundPosition=100*list.indexOf(id)/(list.length-1)+'% 0%'
+});
+const copy=v=>JSON.parse(JSON.stringify(v));
+const key='clocktower.8floor.v5.',olderKeys=['clocktower.8floor.v4.','clocktower.8floor.v3.','clocktower.8floor.v2.','clocktower.3floor.v1.'];
+let canSave=true;
+function fetchData(name){
+  try{
+    for(const prefix of name==='best8'?[key]:[key,...olderKeys]){
+      const raw=localStorage.getItem(prefix+name);
+      if(raw!==null)return JSON.parse(raw)
+    }
+    return null
+  }catch{return null}
+}
+function write(name,value){
+  try{localStorage.setItem(key+name,JSON.stringify(value));return true}
+  catch{if(canSave)notify('此浏览器无法保存进度，请允许本地存储');canSave=false;return false}
+}
+let toastId,riseId,flashAt=0,focusAt=null;
+function notify(msg,ms=1900){
+  let el=$('#toast');el.textContent=msg;el.hidden=false;
+  clearTimeout(toastId);toastId=setTimeout(()=>el.hidden=true,ms)
+}
+const freshLog=()=>[{text:'拾取前方的黄钥匙。',type:'good'},{text:'击败三楼领主，进入沉钟铸城。'}];
+const chapterLog=()=>[{text:'正前方血瓶 +80，剑盾都能拿。',type:'good'},{text:'打赢 4 场，先升到 2 级。'},{text:'红旗标出守关怪，图鉴可查。'}];
+let s=initial(),logs=freshLog(),history=[],active=false,hover=null,trail=[],motion=null,particles=[],lastDraw=0;
+// 旧版 loss 只控制单行损血。新版双行角标默认显示，保留旧存档和音效偏好。
+const prefs=fetchData('options');
+let options={audio:prefs?.audio!==false,badges:prefs?.badges!==false,glide:prefs?.glide!==false};
+let checkpoint=null;
+const snap=()=>({s:copy(s),logs:copy(logs)});
+function restore(value){
+  s=copy(value.s);logs=Array.isArray(value.logs)?copy(value.logs).slice(0,3):[];
+  motion=null;trail=[];particles=[];hideHint();$('#toast').hidden=true;$('#rise').hidden=true;focusAt=null;
+}
+const oldChapter=v=>v?.s?.f>=3&&(v.s.version===undefined||v.s.version===3);
+const oldSix=v=>v?.s?.version===4&&Array.isArray(v.s.cleared)&&v.s.cleared.some(k=>k>=845);
+const sixthNotice='六楼支路已改版，从六楼入口继续。原存档已保留。';
+const migratedNotice='后五层已改版，从四楼入口继续。原版存档已保留。';
+function upgrade(v){
+  if(!v?.s)return null;
+  const oldMap=oldChapter(v);
+  const state=(oldMap&&v.checkpoint?.s?.f===3?migrate(v.checkpoint.s):null)??migrate(v.s);
+  if(!state)return null;
+  return {s:state,logs:oldSix(v)?[{text:'王室剑盾和两扇红门，先走哪边？',type:'good'},{text:'排水井可取两把蓝钥匙。'}]:oldMap||v.s.f===2&&v.s.won?chapterLog():v.s.level===undefined?freshLog():v.logs}
+}
+function resume(v){
+  const migrated=upgrade(v);
+  if(!migrated)return false;
+  restore(migrated);
+  history=!oldChapter(v)&&!oldSix(v)&&Array.isArray(v.history)?v.history.slice(-140).map(upgrade).filter(Boolean):[];
+  checkpoint=oldChapter(v)||v.s.f===2&&v.s.won?snap():upgrade(v.checkpoint);
+  return true
+}
+const old=fetchData('current');
+const loaded=resume(old);
+function payload(){return {...snap(),history,checkpoint}}
+function saveAuto(){write('current',payload())}
+function line(text,type=''){logs=[{text,type},...logs].slice(0,3)}
+function forecast(k){
+  const lost=damage(s,k),need=critical(s,k),hits=counters(s,k);
+  const loss=Number.isFinite(lost)?String(lost):'∞';
+  const threshold=need?'+'+need:'—';
+  const tone=lost>=s.hp?'fatal':lost?'loss':'safe';
+  const count=Number.isFinite(hits)?hits:'—',saved=lost>0?count:0;
+  const e=enemies[k];
+  const role=[e.trait,e.xp?'经验 +'+e.xp:''].filter(Boolean).join(' · ');
+  const desc=(role?role+'。':'')+(!Number.isFinite(lost)?'破防还需 '+need+' 攻击':
+    '损血 '+loss+' · 反击 '+count+' 次 · 加 1 防省 '+saved+' 血 · '+(need?'再加 '+need+' 攻击可少打一轮':'一击击败'));
+  return {loss,threshold,tone,count,saved,desc};
+}
+// 所有可拾取物都按本次拾取的效果标数值。
+function itemBadge(it){
+  const text='+'+it.value;
+  return {text,desc:it.label===it.name?text:it.label+' '+text};
+}
+let badgeState='';
+function updateBadges(){
+  const sig=[options.badges,s.f,s.atk,s.def,s.hp,s.baseAtk,s.baseDef,s.cleared.join('.')].join(':');
+  if(sig===badgeState)return;
+  badgeState=sig;
+  const layer=$('#badges');
+  layer.replaceChildren();
+  for(let y=0;y<13;y++)for(let x=0;x<13;x++){
+    const k=tile(s,x,y);
+    const it=Tower.item(s,k);
+    if(!it&&!(options.badges&&enemies[k]))continue;
+    const tag=document.createElement('span');
+    tag.style.gridArea=(y+1)+' / '+(x+1);
+    tag.dataset.at=stamp(x,y);tag.setAttribute('role','img');
+    if(it){
+      const {text,desc}=itemBadge(it),heal=it.stat==='hp';
+      tag.className='itemTag '+(heal?'potionTag':'bonusTag '+it.stat);
+      tag.setAttribute('aria-label',stamp(x,y)+' '+it.name+'，'+(heal?'恢复 '+it.value+' 点生命':desc));
+      tag.textContent=text;
+    }else{
+      const prediction=forecast(k);
+      tag.className='monsterTag'+(enemies[k].first?' first':'')+(isGuard(k)?' gate':'');
+      tag.setAttribute('aria-label',stamp(x,y)+' '+names[k]+'，'+prediction.desc);
+      tag.innerHTML='<b>'+prediction.threshold+'</b><b class="counter">'+(prediction.count==='—'?'—':'×'+prediction.count)+'</b><b class="'+prediction.tone+'">'+prediction.loss+'</b>';
+    }
+    layer.appendChild(tag);
+  }
+}
+const gateCells=maps.map((rows,f)=>rows.flatMap((row,y)=>Array.from(row,(k,x)=>({x,y,k})))
+  .filter(p=>isGuard(p.k,f)||p.k==='m_q').sort((a,b)=>a.x-b.x));
+function guardCost(){
+  const tag=$('#guardCost'),guards=gateCells[s.f];
+  tag.hidden=!guards.length;
+  if(!guards.length)return;
+  const clear=guards.some(({x,y})=>tile(s,x,y)==='.');
+  tag.classList.toggle('passed',clear);
+  tag.title=strategy[s.f];
+  tag.textContent=clear?'已过关':guards.map(({k},i)=>{
+    const n=damage(s,k),label=guards.length>1?(i?'右':'左'):(s.f===7?'铸王':'守关');
+    return label+' '+(Number.isFinite(n)?'−'+n:'未破防')
+  }).join('  ')
+}
+function update(){
+  updateBadges();
+  guardCost();
+  $('#floorNo').textContent=(s.f+1)+'F';$('#floorName').textContent=labels[s.f];
+  all('.diamonds i').forEach((el,i)=>el.classList.toggle('lit',i<=s.f));
+  $('#world').classList.toggle('second',s.f>=3);
+  for(let k of ['hp','atk','def','keys','blue','red','seals'])$('#'+k).textContent=s[k];
+  const next=Tower.thresholds[s.level];
+  $('#level').textContent='Lv.'+s.level;
+  $('#xp').textContent=next?s.xp+'/'+next:s.xp+' 满级';
+  $('#xfill').style.width=(next?s.xp/next*100:100)+'%';
+  $('.growth').title='累计经验 '+s.xp+(next?'，还差 '+(next-s.xp)+' 升级':'，已满级');
+  $('.growth').setAttribute('aria-label',s.level+' 级，'+$('.growth').title);
+  $('#bar').style.width=Math.min(100,s.hp/(s.f>=3?3.2:2.6))+'%';
+  all('[data-steps]').forEach(el=>el.textContent=s.steps);
+  $('#log').replaceChildren(...logs.map(o=>{let item=document.createElement('li');item.textContent=o.text;item.className=o.type;return item}));
+  $('#undo').disabled=!history.length;
+  $('#glide').setAttribute('aria-pressed',String(options.glide));
+  $('#showLoss').setAttribute('aria-pressed',String(options.badges));
+  $('#sound').setAttribute('aria-pressed',String(options.audio));$('#sound use').setAttribute('href',options.audio?'#volume':'#mute');
+  $('#sound').title=options.audio?'关闭音效 (M)':'打开音效 (M)';
+  map.setAttribute('aria-label',labels[s.f]+'，勇士位于 '+stamp(s.x,s.y)+'，生命 '+s.hp+'，点击或用方向键移动');
+}
+let audio;
+function fx(type){
+ if(!options.audio)return;
+ try{
+  audio??=new (window.AudioContext||window.webkitAudioContext)();if(audio.state==='suspended')audio.resume().catch(()=>{});
+  const t=audio.currentTime;
+  function ping(freq,to,len,volume,wave='sine',delay=0){
+    const a=audio.createOscillator(),gain=audio.createGain(),start=t+delay;
+    a.type=wave;a.frequency.setValueAtTime(freq,start);a.frequency.exponentialRampToValueAtTime(to,start+len);
+    gain.gain.setValueAtTime(.0001,start);gain.gain.exponentialRampToValueAtTime(volume,start+.007);gain.gain.exponentialRampToValueAtTime(.0001,start+len);
+    a.connect(gain);gain.connect(audio.destination);a.start(start);a.stop(start+len+.02)
+  }
+  if(type==='fight'){ping(320,45,.25,.12,'triangle');ping(2200,100,.19,.022,'sawtooth')}
+  else if(type==='win'){[524,1050,1568,2092].forEach((n,i)=>ping(n,n*.99,1.8,.13/(i+1),'sine',i*.01))}
+  else if(type==='door'){ping(156,51,.18,.16,'triangle');ping(465,85,.125,.06,'triangle',.075)}
+  else if(type==='stairs')ping(350,850,.37,.065,'triangle');
+  else if(type==='rise'){ping(510,1620,.38,.08);ping(2080,2040,.61,.037,'sine',.09)}
+  else if(type==='item'){ping(880,1460,.235,.08);ping(1700,2450,.19,.035)}
+  else if(type==='move')ping(140,68,.073,.039,'triangle');
+  else ping(500,280,.085,.046,'triangle');
+ }catch{}
+}
+function toggle(k){
+  options[k]=!options[k];write('options',options);fx('ui');update();
+  if(k==='badges')notify(options.badges?'白字临界 · 蓝字反击次数 · 下排损血':'已隐藏怪物角标',1550);
+  if(k==='glide')notify(options.glide?'按住连走，松开即停':'单步模式，每次按下走一格',1550)
+}
+function sprite(k,x,y,size,mirror=false){
+  k=art(k);
+  const ext=extra.indexOf(k),idx=ext<0?codes.indexOf(k):ext;
+  ctx.save();ctx.translate(Math.round(x),Math.round(y));
+  if(mirror)ctx.scale(-1,1);
+  ctx.drawImage(images[ext<0?0:9],idx*64,0,64,64,-Math.floor(size/2),-Math.floor(size/2),size,size);
+  ctx.restore();
+}
+const torches=[[[2,5],[10,5],[6,1],[4,10],[8,10]],[[1,3],[11,5],[4,6],[8,9]],[[3,2],[9,2],[3,6],[9,6],[3,10],[9,10]]];
+torches.push([[1,4],[11,4],[4,9],[8,9]],[[4,1],[8,1],[3,7],[9,7]],[[2,2],[10,2],[2,8],[10,8]],[[4,2],[8,2],[3,6],[9,6]],[[4,1],[8,1],[3,4],[9,4],[6,8]]);
+function glow(x,y,rad,col){
+  const a=ctx.createRadialGradient(x,y,1,x,y,rad);a.addColorStop(0,col);a.addColorStop(1,'#ffd28400');ctx.fillStyle=a;ctx.fillRect(x-rad,y-rad,rad*2,rad*2)
+}
+function torch(i,j,t){
+ let x=i*56+28,y=j*56+28,n=Math.floor(t/127+i+j),f=Math.sin(n*5);
+ glow(x,y-6,88+f*6,'#ff9e394d');
+ ctx.fillStyle='#25182c';ctx.fillRect(x-6,y+1,12,19);ctx.fillRect(x-12,y+1,24,8);
+ ctx.fillStyle='#ae7143';ctx.fillRect(x-3,y+3,5,14);ctx.fillRect(x-10,y+2,20,3);
+ ctx.fillStyle='#853128';ctx.fillRect(x-9,y-11,18,12);
+ let a=Math.round(f)*3;
+ ctx.fillStyle='#ff7827';ctx.fillRect(x-7,y-14,14,14);ctx.fillRect(x-3+a,y-20,7,9);ctx.fillRect(x+a*2,y-23,4,6);
+ ctx.fillStyle='#ffd34e';ctx.fillRect(x-5,y-11,10,11);ctx.fillRect(x-3+a,y-15,5,8);
+ ctx.fillStyle='#fff9ae';ctx.fillRect(x-3,y-7,6,7);
+ if(n%3!==0)ctx.fillRect(x-a*3,y-20-(n%4)*3,3,3);
+}
+function burst(x,y,type){
+ const start=performance.now();
+ const color=type==='fight'?'#ff8b70':type==='stairs'?'#9edcff':'#ffe478';
+ for(let i=0;i<13;i++)particles.push({x:x*56+28,y:y*56+28,angle:i*2.4,power:25+i%5*8,start,color:i%3?color:'#fff9d0'})
+}
+function draw(now){
+ requestAnimationFrame(draw);
+ if(now-lastDraw<(motion?12:33)||document.hidden)return;
+ lastDraw=now;
+ let t=reduced?0:now;
+ ctx.imageSmoothingEnabled=false;
+ ctx.drawImage(images[s.f+1],0,0);
+ torches[s.f].forEach(([x,y])=>torch(x,y,t));
+ for(const p of trail){
+   ctx.fillStyle='#063941b0';ctx.fillRect(p.x*56+22,p.y*56+22,12,12);
+   ctx.fillStyle='#8cffe8';ctx.fillRect(p.x*56+24,p.y*56+24,8,8)
+ }
+ for(let j=0;j<13;j++)for(let i=0;i<13;i++){
+  let k=tile(s,i,j);if(k==='#'||k==='.')continue;
+  let x=i*56+28,y=j*56+28;
+  if((k==='U'||k==='V')&&s.x===i&&s.y===j){
+    sprite(k,x-14,y-15,30);continue
+  }
+  const item='bKrSpH'.includes(k)||k.startsWith('i_'),foe=!!enemies[k],boss=k==='X'||k==='m_q';
+  const cycle=t/350+i+j*3;
+  if(item)glow(x,y,35,k==='b'?'#5ea1ffbd':k==='r'?'#ff4f7499':'#ffe67c93');
+  if(item||foe){
+    ctx.fillStyle='#241e3659';ctx.beginPath();ctx.ellipse(x,y+20,item?14:20,5,0,0,Math.PI*2);ctx.fill()
+  }
+  const yy=y+(item?Math.sin(cycle)*2.5-2:foe?Math.sin(cycle)*1.5:0);
+  if(item)sprite(tutorialGems[k]||k,x-4,yy-4,46);
+  else if(foe&&options.badges)sprite(k,x-6,yy-4,boss?51:46);
+  else sprite(k,x,yy,boss?60:55);
+  if(foe&&isGuard(k)){
+    // 红底金纹旗，与右下战损和弓手左上的先攻标记错开。
+    ctx.fillStyle='#25142c';ctx.fillRect(x-27,y+6,17,20);
+    ctx.fillStyle='#c12f35';ctx.fillRect(x-25,y+8,13,16);
+    ctx.fillStyle='#ffdb77';
+    for(let n=0;n<3;n++)ctx.fillRect(x-20-2*n,y+10+2*n,3+4*n,2);
+    ctx.fillRect(x-20,y+16,3,5)
+  }
+  if(item&&Math.sin(cycle*1.18)>.33){
+    ctx.fillStyle='#fff8be';ctx.fillRect(x+16,yy-21,3,11);ctx.fillRect(x+12,yy-17,11,3)
+  }
+ }
+ const marker=focusAt&&now-flashAt<1250?focusAt:hover;
+ if(marker&&tile(s,marker.x,marker.y)!=='#'){
+   ctx.lineWidth=4;ctx.strokeStyle=marker===focusAt?'#ffb452':'#fffaac';ctx.strokeRect(marker.x*56+2,marker.y*56+2,52,52)
+ }
+ let px=s.x*56+28,py=s.y*56+28;
+ if(motion&&!reduced){
+  const f=Math.max(0,Math.min(1,(now-motion.time)/motion.ms));
+  px+=(motion.x-s.x)*(1-f)*56;py+=(motion.y-s.y)*(1-f)*56-Math.sin(f*Math.PI)*4;
+  if(f>=1)motion=null;
+ }
+ ctx.fillStyle='#30311eaa';ctx.beginPath();ctx.ellipse(px,py+21,22,6,0,0,2*Math.PI);ctx.fill();
+ glow(px,py,53,'#ffd55b82');sprite('P',px,py-2+Math.sin(t/390)*1.5,59);
+ if(!motion){
+  let y=py-38+Math.round(Math.sin(t/270)*2);
+  for(let r=0;r<3;r++){ctx.fillStyle=['#563120','#ffcb41','#fff4a1'][r];for(let i=0;i<3;i++)ctx.fillRect(px-12+3*i+r*2,y+4*i+r,24-i*6-r*4,5-r)}
+ }
+ if(!reduced){
+  particles=particles.filter(v=>now-v.start<520);
+  for(let v of particles){let p=(now-v.start)/520;ctx.fillStyle=v.color;ctx.globalAlpha=1-p;ctx.fillRect(v.x+Math.cos(v.angle)*p*v.power,v.y+Math.sin(v.angle)*p*v.power+20*p*p,6,6)}
+  ctx.globalAlpha=1
+ }else particles=[];
+}
+function hideHint(){$('#tip').hidden=true;hover=null}
+function tooltip(x,y){
+ if(active||modal.open)return;
+ hover={x,y};const k=tile(s,x,y);const tip=$('#tip');
+ if(k==='#'||k==='.'){tip.hidden=true;return}
+ let it=Tower.item(s,k);
+ let tail=k==='U'?labels[s.f+1]:k==='V'?labels[s.f-1]:k==='final'?'集齐三枚钟印即可开启':
+   doors[k]?'消耗 1 把'+doors[k][1]+'钥匙':it?itemBadge(it).desc:'';
+ if(enemies[k])tail=forecast(k).desc;
+ tip.textContent=names[k]+' · '+tail;tip.hidden=false;
+ const left=map.offsetLeft+(x+.5)*map.clientWidth/13-tip.offsetWidth/2;
+ tip.style.left=Math.min(map.clientWidth-tip.offsetWidth,Math.max(0,left))+'px';
+ const top=map.offsetTop+y*map.clientWidth/13-tip.offsetHeight-6;
+ tip.style.top=(top<0?(y+1)*map.clientWidth/13+4:top)+'px';
+}
+function gridPoint(ev){
+ const r=map.getBoundingClientRect();
+ return [Math.floor((ev.clientX-r.left)*13/r.width),Math.floor((ev.clientY-r.top)*13/r.height)]
+}
+map.addEventListener('pointermove',ev=>{if(ev.pointerType==='mouse')tooltip(...gridPoint(ev))});
+map.addEventListener('pointerleave',hideHint);
+map.addEventListener('click',ev=>{if(ev.detail)aim(...gridPoint(ev))});
+// 每次输入接管当前路线。逻辑坐标先落格，动画不阻塞下一个指令。
+let walkTimer=0,downToken=null;
+function halt(){
+ clearTimeout(walkTimer);
+ downToken=null;
+ if(active)saveAuto();
+ active=false;motion=null;trail=[];
+}
+function rise(previous){
+ const banner=$('#rise'),text='升至 Lv.'+s.level+'　攻 +'+(s.atk-previous.atk)+'　防 +'+(s.def-previous.def);
+ banner.textContent=text;banner.hidden=false;line(text,'levelup');
+ clearTimeout(riseId);riseId=setTimeout(()=>banner.hidden=true,1650);
+ if(!reduced){
+  banner.animate([{opacity:0,top:'5%'},{opacity:1,top:'2%',offset:.1},{top:'2%',opacity:1,offset:.8},{opacity:0,top:'1%'}],{duration:1650});
+  for(const n of ['atk','def','level'])$('#'+n).animate([{color:'#fff7c1',textShadow:'0 0 14px #ffc74c',transform:'scale(1.3)'},{}],{duration:620})
+ }
+}
+function travel(route,d=''){
+ if(!route.length)return;
+ active=true;hideHint();focusAt=null;$('#toast').hidden=true;
+ history.push(snap());if(history.length>140)history.shift();
+ const walking=!!d, speed=walking?92:reduced?0:route.length>5?46:59;
+ let firstStep=true;
+ function tick(){
+  if(walking&&downToken===null)return;
+  const {x,y}=route.shift();
+  const previous={x:s.x,y:s.y,atk:s.atk,def:s.def,time:performance.now(),ms:speed};
+  const result=step(s,x,y);
+  if(!result.ok){halt();notify(result.message);update();return}
+  const changed=result.kind==='stairs'||result.kind==='chapter';
+  motion=changed||!speed||reduced?null:previous;
+  if(result.kind!=='move'){
+   if(changed){particles=[];if(!reduced)map.animate([{opacity:.52},{opacity:1}],{duration:180})}
+   if(result.kind==='chapter'){
+    logs=chapterLog();checkpoint=snap();
+    notify('沉钟铸城 · 击败红旗守卫，收集三枚钟印',2200)
+   }else if(result.xp){
+    line(names[result.code]+(result.loss?'  −'+result.loss+' 血':'  无伤')+' · 经验 +'+result.xp,result.loss?'bad':'good');
+    if(isGuard(result.code)&&!result.levels)notify('击败'+names[result.code]+' · 剩余 '+s.hp+' 血',1100);
+    if(result.levels)rise(previous)
+   }else if(changed){
+    line('进入'+labels[s.f]);
+    if(!gateCells[s.f].some(({x,y})=>tile(s,x,y)==='.'))notify(strategy[s.f],2600)
+   }else line(result.message,result.loss?'bad':result.kind==='item'?'good':'');
+   if(changed)$('#rise').hidden=true;
+   burst(s.x,s.y,result.levels?'rise':result.kind)
+  }
+  if(result.kind!=='move'||s.steps%2===0)fx(result.levels?'rise':changed?'stairs':result.kind);
+  if(walking&&options.glide&&['item','move'].includes(result.kind)){
+    const [dx,dy]=dirs[d],nx=s.x+dx,ny=s.y+dy,next=tile(s,nx,ny);
+    if(next==='.'||Tower.item(s,next))route.push({x:nx,y:ny})
+  }
+  trail=walking?[]:route;
+  if(!route.length||changed||s.won){
+    active=false;trail=[];saveAuto();
+  }
+  update();
+  if(!active){
+    if(s.won)victory();
+    return;
+  }
+  // 首格在按下时立即结算，后续格只在持续按住时触发。
+  if(!speed){tick();return}
+  walkTimer=setTimeout(tick,walking&&firstStep?130:speed);
+  firstStep=false;
+ }
+ tick()
+}
+function direction(d,token){
+ if(modal.open)return;
+ halt();
+ if(s.won){victory();return}
+ downToken=token;
+ const [dx,dy]=dirs[d];
+ aim(s.x+dx,s.y+dy,d)
+}
+function release(token){
+ // 改向后旧按键的松开事件不能中断新方向，亦不影响点地图寻路。
+ if(downToken===token)halt()
+}
+window.addEventListener('blur',halt);
+window.addEventListener('pagehide',halt);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)halt()});
+// 给出挡路的第一个事件，既不穿过它，也不代替玩家开门或战斗。
+function obstacle(x,y){
+ let empty={...s,cleared:maps[s.f].flatMap((r,j)=>Array.from(r,(k,i)=>s.f*169+j*13+i))};
+ return path(empty,x,y)?.find(p=>tile(s,p.x,p.y)!=='.')
+}
+function aim(x,y,d=''){
+ if(modal.open)return;
+ if(!d)halt();
+ hideHint();
+ if(s.won){victory();return}
+ const k=tile(s,x,y);if(k==='#')return;
+ let route=path(s,x,y);
+ if(!route){
+   let gate=obstacle(x,y);
+   if(gate){
+     focusAt=gate;flashAt=performance.now();const code=tile(s,gate.x,gate.y);
+     notify('请先'+(doors[code]?'打开':enemies[code]?'击败':code==='U'||code==='V'?'经过':'拾取')+names[code]);
+   }else notify('请先清理通道');
+   return
+ }
+ if(!route.length){
+  if(k==='U'||k==='V')notify('走出楼梯再踩回来，即可返回');
+  return
+ }
+ // 出发前先判断能否结算，避免无钥匙或必败时走到半路。
+ if(k==='final'&&s.seals<3){notify('需集齐潮印、炉印和矿印，还缺 '+(3-s.seals)+' 印');return}
+ if(doors[k]&&!s[doors[k][0]]){notify('需要一把'+doors[k][1]+'钥匙');return}
+ if(enemies[k]){
+   const cost=damage(s,k);
+   if(!isFinite(cost)){notify('无法破防，还需 '+critical(s,k)+' 点攻击');return}
+   if(cost>=s.hp){notify('预计损血 '+cost+'，生命不足');return}
+ }
+ travel(route,d)
+}
+function undo(){
+ if(modal.open)return;
+ halt();
+ if(!history.length){notify('没有可撤销的操作');return}
+ restore(history.pop());saveAuto();update();fx('ui');notify('已撤销上一次操作',900)
+}
+function reset(){
+ if(s.f>=3&&checkpoint){
+  dialog('重新开始','<p>可以保留教程的通关属性，从第四层入口重新规划，也可以从一楼重玩。手动存档会保留。</p>',
+   [['取消'],['从一楼开始',()=>{restore({s:initial(),logs:freshLog()});history=[];checkpoint=null;update();saveAuto()}],
+   ['重试第四层',()=>{restore(checkpoint);history=[];update();saveAuto()},true]],true);
+  return
+ }
+ confirmAction('重新开始','<p>从一楼入口重新出发？当前自动进度会被替换，手动存档仍然保留。</p>','重新开始',()=>{
+ restore({s:initial(),logs:freshLog()});history=[];checkpoint=null;update();saveAuto()
+ })
+}
+function dialog(title,body,buttons=[],wide=false){
+ halt();
+ hideHint();$('#toast').hidden=true;
+ $('#dialogTitle').textContent=title;content.innerHTML=body;
+ paintIcons();
+ modal.classList.toggle('wide',wide);
+ if(buttons.length){
+  let bar=document.createElement('div');bar.className='choices';
+  for(let [name,action,primary] of buttons){
+   let b=document.createElement('button');b.textContent=name;
+   if(primary)b.className='primary';
+   b.onclick=()=>{modal.close();if(action)action()};bar.appendChild(b)
+  }
+  content.appendChild(bar)
+ }
+ if(!modal.open)modal.showModal();
+ modal.scrollTop=0;(content.querySelector('.primary')||$('#close')).focus({preventScroll:true})
+}
+function confirmAction(title,body,label,proceed){
+ dialog(title,body,[['取消'],[label,proceed,true]])
+}
+function floorGuide(f){
+  const remain=new Map();
+  for(let y=0;y<13;y++)for(let x=0;x<13;x++){
+    const k=tile(s,x,y,f);
+    remain.set(k,(remain.get(k)||0)+1)
+  }
+  const count=k=>remain.get(k)||0;
+  const stats=[['K','D','黄'],['i_b','blueDoor','蓝'],['i_r','redDoor','红']].map(([keyCode,doorCode,label])=>{
+    const left=count(keyCode)+(keyCode==='K'?count('i_y'):0);
+    return '<span title="'+label+'钥匙 '+left+'，'+label+'门 '+count(doorCode)+'">'+emblem(keyCode)+left+' / '+count(doorCode)+'</span>'
+  }).join('');
+  const hint=f===5?'<div class="forkGuide"><span>'+emblem('i_S10')+' 西北水银井 · 攻 +3</span><span>'+emblem('i_H10')+' 东侧断流槽 · 防 +2</span></div>排水井有两把蓝钥匙。七楼矿印旁还有红钥匙。':'';
+  return '<div class="guide">'+strategy[f]+hint+(f===2?'':'<div class="roomKeys">本层余钥 / 余门 '+stats+'</div>')+'</div>'
+}
+function book(f=s.f){
+ const group=new Map();
+ for(let y=0;y<13;y++)for(let x=0;x<13;x++){
+   const k=maps[f][y][x];if(!enemies[k])continue;
+   if(!group.has(k))group.set(k,0);
+   if(tile(s,x,y,f)!=='.')group.set(k,group.get(k)+1)
+ }
+ let rows='';
+ const next=Tower.thresholds[s.level];
+ const order=k=>isGuard(k,f)||k==='m_q'?0:1;
+ for(const [k,n] of [...group].sort(([a],[b])=>order(a)-order(b))){
+   const e=Tower.enemy(s,k),gone=!n,p=forecast(k);
+   const color=gone?'gone':p.tone==='fatal'?'red':'green';
+   rows+='<span class="foeName '+(gone?'gone':order(k)?'':'accent')+'">'+emblem(k)+e.name+(n>1?' <small>×'+n+'</small>':'')+'</span><span>'+e.hp+'</span><span>'+e.atk+'</span><span>'+e.def+'</span><b class="'+color+'">'+(gone?'已清':p.loss)+'</b><b>'+(gone?'—':p.threshold)+'</b><b class="counter">'+(gone?'—':p.count)+'</b>';
+   if(e.trait){
+    const preview=!gone&&e.xp&&s.xp+e.xp>=next&&s.f>=3&&damage(s,k)<s.hp;
+   rows+='<div class="trait"><span class="'+(e.first?'red':'')+'">'+e.trait+'</span>'+
+      (e.xp?'<span class="gain">'+(preview?'击败可升级　':'')+'经验 +'+e.xp+'</span>':'')+'</div>'
+   }
+ }
+ const tabs=labels.map((v,i)=>'<button data-level="'+i+'" title="'+v+'" class="'+(i===f?'primary':'')+'">'+(i+1)+'F</button>').join('');
+ dialog('怪物图鉴','<div class="floortabs">'+tabs+'</div><h3 class="areaTitle">'+labels[f]+'<small>攻 '+s.atk+'　防 '+s.def+'</small></h3>'+
+ floorGuide(f)+'<div class="enemies '+(f>=3?'detailed':'')+'"><small>怪物</small><small>生命</small><small>攻</small><small>防</small><small>损血</small><small>临界</small><small>反击</small>'+rows+'</div>'+
+ ([...group.keys()].some(k=>enemies[k].first)?'<p><b class="red">先</b>　弓手在你出手前射一箭，已计入反击次数和损血。</p>':'')+
+ '<p class="muted">白字表示少打一轮所差的攻击，无法破防时显示破防差值。蓝字为敌人出手次数。每击有伤害时，加 1 防省下的血量等于蓝字。无伤时再加防省 0 血。</p>',
+ [[options.badges?'隐藏怪物角标':'显示怪物角标',()=>toggle('badges')],['返回地图',null,true]],true);
+ all('[data-level]').forEach(btn=>btn.onclick=()=>book(+btn.dataset.level))
+}
+function saves(){
+ if(!canSave){notify('本地存储不可用');return}
+ dialog('存档管理','<p class="muted">每次行动后自动保存。以下三个手动存档可单独保留，保存在此浏览器中。</p>',[],true)
+ for(let n=1;n<=3;n++){
+  const k='slot'+n,v=fetchData(k),filled=upgrade(v);
+  let block=document.createElement('div');block.className='save';
+  let info=filled?(oldSix(v)?'旧版 · 回到六楼入口':oldChapter(v)?'旧版 · 回到四楼入口':(filled.s.f+1)+'F · '+(filled.s.f>=3?'Lv.'+filled.s.level:filled.s.steps+' 步')+' · 生命 '+filled.s.hp):'空存档';
+  block.innerHTML='<div>存档 '+n+' <small>'+info+'</small></div><button>保存</button><button>读取</button>';
+  let [put,get]=block.querySelectorAll('button');get.disabled=!filled;
+  put.onclick=()=>{
+   const store=()=>{if(write(k,payload())){saves();fx('item')}};
+   if(filled)confirmAction('覆盖存档','<p>将当前进度写入存档 '+n+'？原记录会被替换。</p>','确认覆盖',store);
+   else store()
+  };
+  get.onclick=()=>confirmAction('读取存档','<p>返回存档 '+n+' 的进度？当前自动进度会被替换。</p>','读取',()=>{
+    if(!resume(v))return notify('存档损坏');
+    update();saveAuto();notify(oldSix(v)?sixthNotice:oldChapter(v)?migratedNotice:'已读取存档 '+n);if(s.won)victory()
+  });
+  content.append(block)
+ }
+}
+function help(){
+ dialog('玩法说明','<p>击败三楼领主，继承余血和攻防进入沉钟铸城。同章楼梯可往返。进入四楼后可点「重新开始」重试本章。</p>'+
+ '<div class="box"><p>'+emblem('K')+' '+emblem('i_b')+' '+emblem('i_r')+' 黄、蓝、红钥匙各开同色门。全塔 14 把黄、7 把蓝、3 把红，每扇普通门都有对应的钥匙。图鉴能查看本层剩余数量。</p>'+
+ '<p>'+emblem('i_st')+' '+emblem('i_sf')+' '+emblem('i_sm')+' 四、五、七楼各有一枚钟印。集齐三枚，打开八楼紫色三印门，击败铸王。</p>'+
+ '<p>'+emblem('i_a1')+' '+emblem('i_a2')+' '+emblem('i_a3')+' 小、中、大宝石分别 +1、+2、+3。红加攻，蓝加防。</p>'+
+ '<p>'+emblem('i_S5')+' '+emblem('i_H5')+' 潮汐剑盾 +5　'+emblem('i_S10')+' '+emblem('i_H10')+' 王室剑盾 +10</p>'+
+ '<p>'+emblem('p')+' 血瓶恢复生命，道具右下角显示实际增益。装备和宝石均可叠加。</p></div>'+
+ '<p><b class="accent">红旗标出守关怪。</b>五楼两井打通任一边即可上楼，另一边可留待折返。五楼两间蓝门房分别加攻和加防。六楼排水井的两把蓝钥匙能用来补拿装备或回五楼开门。</p>'+
+ '<p>'+emblem('i_r')+' 炉印室的红钥匙可先开六楼水银井或断流槽。到七楼的矿印室拿到下一把，再回六楼开另一扇。</p>'+
+ '<p><b class="green">四楼起，除铸王外每只怪给 1 经验。</b>先扣血再升级，每级攻防各 +2。累计经验达到 '+Tower.thresholds.slice(1).join('、')+' 时依次升至 2～'+Tower.thresholds.length+' 级。首次升级另补齐教程继承值距 15 攻、12 防的差额，保留本章所有加成。</p>'+
+ '<p>怪物右下角依次为白色攻击临界、<b class="counter">蓝色反击次数</b>、预计损血。红字表示打不过。无法破防时白字表示破防所需攻击。</p>'+
+ '<p>通常你先手。标有「先」的弓手额外射一箭。敌人每次攻击有伤害时，加 1 防能省下与反击次数相同的血。图鉴可查每种怪物的特点和经验。</p>'+
+ '<p>轻按方向走一格，按住连走，松开即停。关闭连走后每按一次只走一格。贴着门或怪物按方向会直接结算。点地图可自动寻路，途中可以改道。</p>'+
+ '<p class="muted">方向键或 WASD 移动，Esc 停止，G 连走，Z 撤销，B 图鉴，V 战损，P 存档。</p>',[['继续探索',null,true]],true)
+}
+// 按真实行动顺序复盘。只需回放发生过的事件，存档无需保留第二份战斗日志。
+function battleReport(){
+ const sim=initial(),rows=[];
+ let sum=0,keys=0,fights=0;
+ for(const id of s.cleared){
+  const f=Math.floor(id/169),x=id%13,y=Math.floor(id%169/13);
+  Object.assign(sim,{f,x:x-1,y});
+  const ev=step(sim,x,y);
+  if(!ev.ok)return '';
+  if(f<3)continue;
+  if(ev.kind==='door'&&ev.code!=='final')keys++;
+  const e=enemies[ev.code];
+  if(!e)continue;
+  sum+=ev.loss;fights++;
+  if(isGuard(ev.code,f)||ev.kind==='win'){
+   rows.push('<div class="passRow"><span>'+(f+1)+'F　'+e.name+'</span><b>−'+ev.loss+'</b><span>余 '+sim.hp+'</span></div>')
+  }
+ }
+ return '<div class="resultHeader">后五层 · '+fights+' 战 · 开门 '+keys+'/21 · 总损血 '+sum+'</div>'+rows.join('')
+}
+function victory(){
+ let best=Math.max(Number(fetchData('best8'))||0,s.hp);
+ write('best8',best);
+ dialog('通关结算','<div class="win">'+emblem('bell')+'<strong>钟声再次响起</strong><p>你击败了失声的铸王，登顶八层魔塔！</p></div>'+
+ '<div class="box"><div class="line">剩余生命<strong>'+s.hp+'</strong></div><div class="line">移动步数<strong>'+s.steps+'</strong></div><div class="line">等级 / 经验<strong>Lv.'+s.level+' / '+s.xp+'</strong></div><div class="line">攻击 / 防御<strong>'+s.atk+' / '+s.def+'</strong></div><div class="line">历史最高剩余生命<strong>'+best+'</strong></div></div>'+battleReport(),[['查看地图'],['再来一局',reset,true]],true)
+}
+$('#close').onclick=()=>modal.close();
+modal.addEventListener('click',ev=>{if(ev.target===modal){let r=modal.getBoundingClientRect();if(ev.clientX<r.left||ev.clientX>r.right||ev.clientY<r.top||ev.clientY>r.bottom)modal.close()}});
+const commands={book,saves,undo,reset,help,glide:()=>toggle('glide'),showLoss:()=>toggle('badges'),sound:()=>toggle('audio')};
+for(let [id,fun] of Object.entries(commands))$('#'+id).onclick=()=>{
+ if(!['sound','showLoss'].includes(id))halt();
+ if(id!=='sound'&&id!=='showLoss')fx('ui');fun()
+};
+const arrows={arrowup:'up',arrowleft:'left',arrowdown:'down',arrowright:'right',w:'up',a:'left',s:'down',d:'right'};
+document.addEventListener('keydown',e=>{
+ if(e.metaKey||e.ctrlKey||e.altKey||modal.open)return;
+ const k=e.key.toLowerCase();
+ if(arrows[k]){e.preventDefault();if(!e.repeat)direction(arrows[k],e.code||k);return}
+ if(k==='escape'||k===' '&&active){e.preventDefault();halt();return}
+ if(e.repeat)return;
+ let cmd={b:'book',z:'undo',p:'saves',m:'sound',v:'showLoss',h:'help',g:'glide'}[k];
+ if(cmd){e.preventDefault();$('#'+cmd).click()}
+});
+window.addEventListener('keyup',e=>release(e.code||e.key.toLowerCase()),true);
+for(const event of ['pointerup','pointercancel','lostpointercapture']){
+ window.addEventListener(event,e=>release(e.pointerId),true);
+}
+for(let b of all('.pad button')){
+ b.addEventListener('pointerdown',e=>{
+  if(e.button!==0)return;
+  e.preventDefault();b.setPointerCapture(e.pointerId);direction(b.dataset.dir,e.pointerId)
+ });
+ b.addEventListener('contextmenu',e=>e.preventDefault());
+ b.addEventListener('click',e=>{if(!e.detail){direction(b.dataset.dir,'virtual');release('virtual')}});
+}
+paintIcons();update();
+Promise.all(images.map(im=>im.decode())).then(()=>{
+ requestAnimationFrame(draw);if(s.won)victory();
+ if(!old||loaded)saveAuto();
+ if(loaded&&old.s.f===2&&old.s.won)notify('已继承三楼通关进度，欢迎来到沉钟铸城',2600)
+ if(loaded&&oldSix(old))notify(sixthNotice,3800)
+ if(loaded&&oldChapter(old))notify(migratedNotice,3800)
+}).catch(()=>notify('地图资源加载失败，请检查 assets 目录后刷新。',60000));
+})();
