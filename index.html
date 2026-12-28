@@ -5,13 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#111329">
 <title>回身取剑 · 八层魔塔</title>
-<link rel="icon" href="assets/bell.png">
-<link rel="stylesheet" href="style.css">
+<link rel="icon" href="assets/bell.png?v=6">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
+<audio id="bgm" loop preload="none"></audio>
 <svg width="0" height="0" aria-hidden="true" style="position:absolute"><defs>
 <symbol id="volume" viewBox="0 0 24 24"><path d="M2 9H6L11 4V20L6 15H2Z" fill="currentColor" stroke="none"/><path d="M15 8Q19 12 15 16M18 4Q26 12 18 20"/></symbol>
 <symbol id="mute" viewBox="0 0 24 24"><path d="M2 9H6L11 4V20L6 15H2Z" fill="currentColor" stroke="none"/><path d="M16 9L22 15M16 15L22 9"/></symbol>
+<symbol id="notes" viewBox="0 0 24 24"><path d="M8 17V5L21 2V15M8 9L21 6"/><g fill="currentColor" stroke="none"><ellipse cx="5" cy="18" rx="4" ry="3.2"/><ellipse cx="18" cy="16" rx="4" ry="3.2"/></g></symbol>
 <symbol id="helpIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 5 2.25L12 13v1M12 16.5v1.5"/></symbol>
 <symbol id="eye" viewBox="0 0 24 24"><path d="M1 12Q12 -4 23 12Q12 28 1 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
 <symbol id="foot" viewBox="0 0 24 24"><path d="M4 14C-1 4 8 0 10 8l-1 6zm1 2h4v3H5zm10 2c-2-9 2-14 5-11s3 7 0 11zm0 2h4v3h-4z" stroke="none" fill="currentColor"/></symbol>
@@ -21,10 +23,11 @@
 </defs></svg>
 <main id="world">
 <header>
-  <div class="wordmark"><img src="assets/bell.png" alt=""><h1>回身取剑</h1></div>
+  <div class="wordmark"><img src="assets/bell.png?v=6" alt=""><h1>回身取剑</h1></div>
   <nav aria-label="游戏设置">
     <button id="glide" class="tool" aria-pressed="true" aria-label="按住方向键连走" title="按住连走，松开即停 (G)"><svg viewBox="0 0 24 24"><path d="m4 5 7 7-7 7m9-14 7 7-7 7"/></svg><span>连走</span></button>
     <button id="showLoss" class="tool" aria-pressed="true" aria-label="战损和攻击临界值" title="显示或隐藏损血和攻击临界值 (V)"><svg><use href="#eye"/></svg><span>战损</span></button>
+    <button id="music" class="tool" aria-pressed="true" aria-label="背景音乐" title="背景音乐 (N)"><svg><use href="#notes"/><path d="M2 2L22 22"/></svg></button>
     <button id="sound" class="tool" aria-pressed="true" aria-label="音效" title="音效 (M)"><svg><use href="#volume"/></svg></button>
     <button id="help" class="tool" aria-label="玩法说明" title="玩法说明 (H)"><svg><use href="#helpIcon"/></svg></button>
   </nav>
@@ -38,7 +41,7 @@
   <section class="mapFrame" aria-label="游戏地图">
     <div class="rim"></div>
     <div class="tiles">
-      <canvas width="728" height="728" id="map" tabindex="0" aria-label="13 乘 13 魔塔地图，点按目标或用方向键移动"></canvas>
+      <canvas width="832" height="832" id="map" tabindex="0" aria-label="13 乘 13 魔塔地图，点按目标或用方向键移动"></canvas>
       <div id="badges"></div>
       <div id="tip" hidden></div>
     </div>
@@ -86,10 +89,10 @@
     <button data-dir="right" aria-label="向右"><svg><use href="#move"/></svg></button>
   </div>
 </div>
-<footer><span><svg><use href="#cursor"/></svg>点击地图寻路</span><span><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> 移动</span><span><kbd>Z</kbd> 撤销</span><span class="legend"><b>+攻</b> 临界 <b class="counter">×次</b> 反击 <b class="loss">数值</b> 损血</span></footer>
+<footer><span><svg><use href="#cursor"/></svg>点击地图寻路</span><span><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> 移动</span><span><kbd>Z</kbd> 撤销</span><span class="legend"><b>+攻/+攻</b> 两档临界 <b class="counter">×次</b> 反击 <b class="loss">数值</b> 损血</span></footer>
 </main>
 <dialog id="modal" aria-labelledby="dialogTitle"><div class="dhead"><h2 id="dialogTitle"></h2><button id="close" aria-label="关闭">×</button></div><div id="content"></div></dialog>
-<script src="engine.js"></script>
-<script src="game.js"></script>
+<script src="engine.js?v=6"></script>
+<script src="game.js?v=6"></script>
 </body>
 </html>

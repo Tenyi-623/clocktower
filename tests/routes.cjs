@@ -141,6 +141,21 @@ assert.equal(t.critical({atk:2}, 'T'), 3);
 assert.equal(t.critical({atk:4}, 'T'), 1);
 assert.equal(t.critical({atk:10,def:15}, 'T'), 2); // Fewer rounds, even when already unharmed.
 assert.equal(t.critical({atk:28}, 'T'), 0);
+assert.deepEqual(t.criticals({atk:10}, 'T'), [2,6]);
+assert.deepEqual(t.criticals({atk:4}, 'T'), [1,2]); // Pierce, then improve.
+assert.deepEqual(t.criticals({atk:16}, 'T'), [12]);
+assert.deepEqual(t.criticals({atk:28}, 'T'), []);
+assert.deepEqual(t.criticals({atk:8}, 'm_e'), [1,2]); // One point can skip multiple rounds.
+assert.equal(t.score(t.initial()),null);
+for(const [hp,xp,expected,rank,gap] of [
+  [1,33,5690,'B',310],[10,35,6000,'A',1500],[60,35,7500,'S',1500],
+  [110,35,9000,'SS',1000],[157,34,10390,'SSS',0]
+]){
+  const state={won:true,hp,xp};
+  const result=t.score(state);
+  assert.deepEqual([result.total,result.rank,result.next?.gap||0],[expected,rank,gap]);
+  assert.deepEqual(t.score({...state,steps:100000}),result);
+}
 let comparisons = 0;
 for (const [k, enemy] of Object.entries(t.enemies)) {
   function rounds(atk) {
@@ -154,6 +169,13 @@ for (const [k, enemy] of Object.entries(t.enemies)) {
       do { extra++; } while (rounds(atk + extra) >= current);
     }
     assert.equal(t.critical({atk}, k), extra, k + ' at ATK ' + atk);
+    const expected=[];
+    let previous=current;
+    for(let plus=1;previous>1&&expected.length<2;plus++){
+      const now=rounds(atk+plus);
+      if(now<previous){expected.push(plus);previous=now}
+    }
+    assert.deepEqual(t.criticals({atk},k),expected,k+' next two at ATK '+atk);
     comparisons++;
   }
 }
@@ -465,6 +487,9 @@ function play(line) {
   }
   assert.equal(warps,1);
   assert.equal(game.won,true);
+  const score=t.score(game);
+  assert.equal(score.total,5000+line.end.hp*30+line.end.xp*20);
+  assert.deepEqual(t.score(t.migrate(structuredClone(game))),score);
   assert.equal(game.hp,line.hp);
   assert.deepEqual([...levels],Array.from({length:game.level},(_,i)=>i+1));
   assert.equal(game.xp,fights-1,'one XP per non-boss chapter fight');

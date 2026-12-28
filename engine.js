@@ -167,6 +167,26 @@
     return target > 0 ? Math.ceil(e.hp / target) - hit : 0;
   }
 
+  // 两个不同的攻击临界，均相对当前攻击。跨过多轮时，按新轮数找下一档。
+  function criticals(s, k) {
+    const first = critical(s, k);
+    if (!first) return [];
+    const second = critical({atk: s.atk + first}, k);
+    return second ? [first, first + second] : [first];
+  }
+
+  // 折返、读档和撤销不影响分数，结算只依赖通关时的角色状态。
+  const ranks = [['B', 0], ['A', 6000], ['S', 7500], ['SS', 9000], ['SSS', 10000]];
+  function score(s) {
+    if (!s.won) return null;
+    const base = 5000, health = s.hp * 30, experience = s.xp * 20;
+    const total = base + health + experience;
+    const next = ranks.findIndex(([, minimum]) => total < minimum);
+    const rank = ranks[(next < 0 ? ranks.length : next) - 1][0];
+    return {base, health, experience, total, rank,
+      next: next < 0 ? null : {rank: ranks[next][0], gap: ranks[next][1] - total}};
+  }
+
   // 只经过空地。门、怪物、道具和楼梯可以是目标，但不能成为中途的落脚点。
   function path(s, tx, ty) {
     if (!Number.isInteger(tx) || !Number.isInteger(ty) || tile(s, tx, ty) === '#') return null;
@@ -401,7 +421,7 @@
 
   globalThis.Tower = {
     maps, floors, enemies, names, thresholds, potionHeal: items.p[2], initial, tile, item, enemy,
-    damage, critical, counters, path, step, valid, migrate
+    damage, critical, criticals, counters, score, path, step, valid, migrate
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.Tower;
 })();

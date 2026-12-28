@@ -68,7 +68,7 @@ nav{gap:12px}
 .steps{gap:.35em;font-size:14px;color:var(--fog);margin-left:auto;font-weight:500}
 .steps b{font:700 1.18em var(--type);color:var(--cream)}
 .portrait{display:grid;place-items:center;background:radial-gradient(at 50% 100%,#61658b,#252745);width:clamp(44px,calc(var(--side)*.086),62px);aspect-ratio:1;box-shadow:0 0 0 2px #0b0f24,inset 0 0 0 2px #403553;border:2px solid #e9c27d;border-radius:3px}
-[data-s]{display:inline-block;flex:none;width:1.45em;aspect-ratio:1;background:url("assets/figures.png") no-repeat;background-size:2400% 100%;image-rendering:pixelated;vertical-align:middle}
+[data-s]{display:inline-block;flex:none;width:1.45em;aspect-ratio:1;background:url("assets/figures.png?v=6") no-repeat;background-size:2400% 100%;image-rendering:pixelated;vertical-align:middle}
 .portrait i{width:88%}
 .row{gap:.8em;font-weight:500;color:#edeaf0}
 .row strong{font:bold 1.24em var(--type);margin-left:auto;color:var(--cream)}
@@ -123,8 +123,20 @@ dialog.wide{width:min(560px,94vw)}
 .save{display:flex;align-items:center;gap:8px;border-bottom:1px solid #394259;padding:14px 0}
 .save div{flex:1}.save small{display:block;margin-top:4px;color:var(--fog);font-size:12px}
 .save button{font-size:14px;padding:8px}
-#content .win{text-align:center;line-height:1.55}
-.win i{display:block;width:64px;margin:0 auto 8px}.win strong{color:var(--wax);font-size:22px}
+.scoreBanner{display:grid;grid-template-columns:39% 1fr;align-items:center;gap:5%;padding:18px 2%;color:#ffe4a6;background:radial-gradient(ellipse at 15% 40%,#483449,transparent 66%),#10142a;border:1px solid #8e7154;box-shadow:inset 0 0 0 3px #14152b,inset 0 0 0 4px #594355}
+.scoreBanner>div:first-child{text-align:center;font-size:13px;letter-spacing:.16em;border-right:1px solid #75604d}
+#grade,#points{color:#ffde83;font:900 42px/1.18 var(--type);text-shadow:0 3px #874229,0 5px #170e2a;letter-spacing:-.025em}
+#grade{display:block;font-size:clamp(41px,11vw,66px);margin-bottom:4px}
+.scoreTitle{display:flex;align-items:center;gap:5px;font-weight:700;letter-spacing:.07em}
+.scoreTitle i{width:26px}
+.scoreBanner small{display:block;margin-top:6px;color:var(--mint)}
+.scoreStats{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;color:var(--fog);font-size:14px;margin:20px 0}
+.scoreStats div+div{border-left:1px solid #484b62}
+.scoreStats b{display:block;margin-top:7px;color:var(--cream);font:700 21px var(--type)}
+.personal{border-top:1px solid #484b62;padding:13px 0 6px;font-size:15px}
+.finalStats{font-size:14px;color:#c0c7dc}
+.review{margin-top:16px;font-size:14px;background:#10152a;padding:10px 12px;border:1px solid #454c68}
+.review summary{color:#bcdfff;cursor:pointer}
 @media(min-width:821px) and (max-height:740px),(min-width:821px) and (max-width:920px){
  .journal{padding-top:3%}#log{margin-top:4px;line-height:1.6}#log li:nth-child(3){display:none}
  .status{padding-block:4.5%}.role{padding-bottom:3%}
@@ -191,7 +203,7 @@ dialog.wide{width:min(560px,94vw)}
  #log{margin:0;font-size:12px}
 }
 /* 八层标记与背包 */
-[data-s].extra{background-image:url("assets/extra.png")}
+[data-s].extra{background-image:url("assets/extra.png?v=6")}
 .power,.keyring{display:contents}
 #world:not(.second) .chapter{display:none}
 .diamonds{gap:5px}
@@ -200,6 +212,9 @@ dialog.wide{width:min(560px,94vw)}
 .floor{gap:10px;padding-inline:5%}
 #glide[aria-pressed=true]{color:var(--mint);border-color:#83b6ac}
 #glide svg{stroke-width:2.7}
+#music[aria-pressed=true] path{display:none}
+#music[aria-pressed=false],#sound[aria-pressed=false]{color:var(--fog)}
+#music[aria-pressed=false] path{stroke-width:2.5}
 .second .power,.second .keyring,.second .relics{display:flex;align-items:center;justify-content:space-between}
 .second .power .row{flex:0 0 45%}
 .second .keyring .row,.second .relics .row{gap:.34em}
@@ -227,12 +242,20 @@ dialog.wide{width:min(560px,94vw)}
 .legend b{font-size:14px;margin-left:5px;color:white}
 .legend .counter{color:#87e4ff}
 .legend .loss{color:#ffe266}
-#tip{max-width:98%;white-space:normal;line-height:1.5}
-.monsterTag{font-size:clamp(8px,2.18cqw,15px);line-height:1;min-width:0}
+#tip{width:max-content;max-width:min(100%,380px);white-space:normal;line-height:1.5}
+#tip:not([hidden]){display:flex;align-items:center;gap:9px}
+#tip i{width:64px;height:64px;background-color:#252b43;box-shadow:inset 0 0 0 1px #555c78}
+#tip strong{display:block;color:var(--wax);font-size:16px}
+#map{-webkit-touch-callout:none}
+/* 每格上部 40px 绘制敌人，脚下约 24px 排两行数据。 */
+.monsterTag{position:relative;display:flex;flex-direction:column;justify-content:flex-end;place-self:stretch;min-width:0;margin:0;font-size:1.85cqw;letter-spacing:-.035em;line-height:1;text-shadow:none;-webkit-text-stroke:.16em #090b1c}
 .monsterTag b{line-height:1;white-space:nowrap}
-.monsterTag .counter{font-size:.95em}
-.monsterTag b:last-child{font-size:1.11em}
-.monsterTag.first{position:relative;justify-self:stretch}
+.monsterTag .breakpoints,.monsterTag .cost{display:flex;align-items:center;justify-content:center;height:1.55cqw;background:#0f1126db}
+.monsterTag .cost{justify-content:space-between;padding:0 .24cqw .10cqw}
+.monsterTag .compact b{font-size:.91em}
+.monsterTag .counter{font-size:.96em}
+.monsterTag .breakpoints{font-size:.95em;color:#fff}
+.monsterTag .breakpoints[data-digits="8"]{font-size:.85em}
 .monsterTag.first:before{content:"先";position:absolute;top:0;left:1px;color:#ff9884;font:bold .97em/1 "Microsoft YaHei",sans-serif}
 .bonusTag.atk{color:#ffb380}
 .bonusTag.def,.bonusTag.blue{color:#9addff}
@@ -253,7 +276,8 @@ dialog.wide{width:min(560px,94vw)}
 .passRow b{color:#ffaca0}
 .passRow span:last-child{text-align:right;color:var(--mint)}
 .dhead{position:sticky;top:0;background:#191e36;z-index:2}
-.enemies{grid-template-columns:1fr 44px 38px 38px 54px 49px 47px;margin-bottom:14px}
+.enemies{grid-template-columns:1fr 44px 38px 38px 54px 76px 47px;margin-bottom:14px}
+.bookGains{white-space:nowrap;font-family:Arial,sans-serif}
 .enemies>:first-child,.enemies .foeName{text-align:left}
 .enemies.detailed>span,.enemies.detailed>b{border:0;padding-bottom:1px;min-height:0}
 .enemies .trait{grid-column:1/-1;text-align:left;display:flex;align-items:center;justify-content:space-between;color:var(--fog);font-size:.9em;line-height:1.45;min-height:0;padding:1px 0 9px}
@@ -315,7 +339,6 @@ dialog.wide{width:min(560px,94vw)}
  .second .keyring,.second .relics{font-size:12px}
  .second .status .row i{width:17px}
  .second .keyring{width:94%}
- .monsterTag{font-size:clamp(8px,2.45cqw,12px)}
  .itemTag{font-size:clamp(9px,3cqw,13px)}
 }
 @media(max-width:520px){
@@ -325,28 +348,34 @@ dialog.wide{width:min(560px,94vw)}
  .passRow,.resultHeader{font-size:13px}
  .areaTitle{margin-top:12px}
  .enemies .trait{padding-bottom:6px}
- .enemies{grid-template-columns:1fr 29px 26px 26px 38px 33px 33px;font-size:12px}
+ .enemies{grid-template-columns:1fr 29px 25px 25px 34px 56px 29px;font-size:12px}
  .enemies>*{padding-block:5px;min-height:35px}
  .floortabs button{font-size:13px}
  .enemies small{font-size:11px}
  #content .choices{gap:7px}
  .choices button{font-size:13px;padding-inline:4px}
+ .scoreBanner{padding-block:13px;font-size:14px}
+ .scoreTitle{font-size:13px;letter-spacing:0;gap:2px}
+ #points{font-size:32px}
+ .scoreStats{font-size:12px;margin:14px 0}
+ .scoreStats b{font-size:18px}
+ .personal,.finalStats{font-size:13px}
+ #showLoss span{display:none}
 }
 @media(max-width:350px){
- .enemies{grid-template-columns:1fr 24px 22px 22px 32px 30px 28px}
+ .enemies{grid-template-columns:1fr 24px 22px 22px 30px 49px 25px}
+ .wordmark img{width:25px;height:25px}
+ .wordmark h1{font-size:21px;white-space:nowrap}
+ nav{gap:5px}
  .diamonds{gap:3px}
  .diamonds i{width:5px;height:5px}
  .second .relics{gap:3px}
  .second .status .row i{width:16px}
 }
-@container(max-width:385px){
- .monsterTag{font-size:clamp(8px,2.53cqw,10px)}
- .monsterTag b{line-height:.92}
- .monsterTag .counter{font-size:1em}
- .monsterTag b:last-child{font-size:1.08em}
-}
-@container(max-width:309px){
- .monsterTag{transform:scaleY(.85);transform-origin:bottom right}
+@container(max-width:420px){
+ .monsterTag{font-size:2.04cqw;letter-spacing:-.045em;-webkit-text-stroke:.10em #090b1c}
+ .monsterTag .breakpoints,.monsterTag .cost{height:1.75cqw}
+ #tip{font-size:12px;padding:6px 8px}
 }
 @media (max-height:580px) and (orientation:landscape){
  .wordmark h1{font-size:18px;white-space:nowrap}

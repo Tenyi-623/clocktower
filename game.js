@@ -2,8 +2,9 @@
 'use strict';
 const $=s=>document.querySelector(s), all=s=>Array.from(document.querySelectorAll(s));
 const map=$('#map'), ctx=map.getContext('2d'), modal=$('#modal'), content=$('#content');
+const cell=64,center=i=>i*cell+cell/2;
 const {maps,initial,migrate,path,step,damage,critical,counters,tile,enemies,names,floors:labels}=Tower;
-const images=['assets/figures.png','assets/floor1.png','assets/floor2.png','assets/floor3.png','assets/floor4.png','assets/floor5.png','assets/floor6.png','assets/floor7.png','assets/floor8.png','assets/extra.png'].map(src=>{const img=new Image();img.src=src;return img});
+const images=['assets/figures.png?v=6','assets/floor1.png','assets/floor2.png','assets/floor3.png','assets/floor4.png','assets/floor5.png','assets/floor6.png','assets/floor7.png','assets/floor8.png','assets/extra.png?v=6'].map(src=>{const img=new Image();img.src=src;return img});
 const codes='P K D r S H p T B J A W L R X bell b heart book disk undo reset U V'.split(' ');
 const extra=['m_a','m_e','m_f','m_h','m_o','m_p','m_q','i_S5','i_S10','i_H5','i_H10',
  'i_a1','i_a2','i_a3','i_d1','i_d2','i_d3','i_st','i_sf','i_sm','i_b','i_r','blueDoor','redDoor','final'];
@@ -26,7 +27,7 @@ const dirs={up:[0,-1],left:[-1,0],down:[0,1],right:[1,0]};
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const stamp=(x,y)=>String.fromCharCode(65+x)+(y+1);
 const emblem=k=>'<i data-s="'+k+'"></i>';
-const paintIcons=()=>all('[data-s]').forEach(el=>{
+const paintIcons=(root=document)=>root.querySelectorAll('[data-s]').forEach(el=>{
  const id=art(el.dataset.s),ext=extra.includes(id),list=ext?extra:codes;
  el.classList.toggle('extra',ext);
  el.style.backgroundSize=list.length*100+'% 100%';
@@ -48,7 +49,7 @@ function write(name,value){
   try{localStorage.setItem(key+name,JSON.stringify(value));return true}
   catch{if(canSave)notify('此浏览器无法保存进度，请允许本地存储');canSave=false;return false}
 }
-let toastId,riseId,flashAt=0,focusAt=null;
+let toastId,riseId,flashAt=0,focusAt=null,peekTimer=0,peekEnd=0,inspecting=false;
 function notify(msg,ms=1900){
   let el=$('#toast');el.textContent=msg;el.hidden=false;
   clearTimeout(toastId);toastId=setTimeout(()=>el.hidden=true,ms)
@@ -58,11 +59,12 @@ const chapterLog=()=>[{text:'正前方血瓶 +80，剑盾都能拿。',type:'goo
 let s=initial(),logs=freshLog(),history=[],active=false,hover=null,trail=[],motion=null,particles=[],lastDraw=0;
 // 旧版 loss 只控制单行损血。新版双行角标默认显示，保留旧存档和音效偏好。
 const prefs=fetchData('options');
-let options={audio:prefs?.audio!==false,badges:prefs?.badges!==false,glide:prefs?.glide!==false};
+let options={audio:prefs?.audio!==false,music:prefs?.music??(prefs?.audio!==false),badges:prefs?.badges!==false,glide:prefs?.glide!==false};
 let checkpoint=null;
 const snap=()=>({s:copy(s),logs:copy(logs)});
 function restore(value){
   s=copy(value.s);logs=Array.isArray(value.logs)?copy(value.logs).slice(0,3):[];
+  $('#bgm').volume=s.won ? .10 : .26;
   motion=null;trail=[];particles=[];hideHint();$('#toast').hidden=true;$('#rise').hidden=true;focusAt=null;
 }
 const oldChapter=v=>v?.s?.f>=3&&(v.s.version===undefined||v.s.version===3);
@@ -90,15 +92,19 @@ function payload(){return {...snap(),history,checkpoint}}
 function saveAuto(){write('current',payload())}
 function line(text,type=''){logs=[{text,type},...logs].slice(0,3)}
 function forecast(k){
-  const lost=damage(s,k),need=critical(s,k),hits=counters(s,k);
+  const lost=damage(s,k),gains=Tower.criticals(s,k),hits=counters(s,k);
   const loss=Number.isFinite(lost)?String(lost):'∞';
-  const threshold=need?'+'+need:'—';
+  const threshold=gains.map(n=>'+'+n).join('/')||'—';
   const tone=lost>=s.hp?'fatal':lost?'loss':'safe';
   const count=Number.isFinite(hits)?hits:'—',saved=lost>0?count:0;
   const e=enemies[k];
   const role=[e.trait,e.xp?'经验 +'+e.xp:''].filter(Boolean).join(' · ');
-  const desc=(role?role+'。':'')+(!Number.isFinite(lost)?'破防还需 '+need+' 攻击':
-    '损血 '+loss+' · 反击 '+count+' 次 · 加 1 防省 '+saved+' 血 · '+(need?'再加 '+need+' 攻击可少打一轮':'一击击败'));
+  const changes=gains.map((n,i)=>{
+    const after=counters({atk:s.atk+n},k);
+    return '攻 +'+n+(!i&&!Number.isFinite(hits)?' 破防':'')+' → 反击 '+after+' 次'
+  }).join('，');
+  const desc=(role?role+'。':'')+(Number.isFinite(lost)?
+    '损血 '+loss+' · 反击 '+count+' 次 · 加 1 防省 '+saved+' 血':'尚未破防')+'。'+(changes||'一击击败');
   return {loss,threshold,tone,count,saved,desc};
 }
 // 所有可拾取物都按本次拾取的效果标数值。
@@ -129,7 +135,16 @@ function updateBadges(){
       const prediction=forecast(k);
       tag.className='monsterTag'+(enemies[k].first?' first':'')+(isGuard(k)?' gate':'');
       tag.setAttribute('aria-label',stamp(x,y)+' '+names[k]+'，'+prediction.desc);
-      tag.innerHTML='<b>'+prediction.threshold+'</b><b class="counter">'+(prediction.count==='—'?'—':'×'+prediction.count)+'</b><b class="'+prediction.tone+'">'+prediction.loss+'</b>';
+      if(prediction.threshold!=='—'){
+        const label=document.createElement('b');
+        label.className='breakpoints';
+        label.textContent=prediction.threshold;
+        label.dataset.digits=String(prediction.threshold.length);
+        tag.append(label)
+      }
+      const count=prediction.count==='—'?'—':'×'+prediction.count;
+      const compact=count.length+prediction.loss.length>=6;
+      tag.insertAdjacentHTML('beforeend','<span class="cost'+(compact?' compact':'')+'"><b class="counter">'+count+'</b><b class="'+prediction.tone+'">'+prediction.loss+'</b></span>');
     }
     layer.appendChild(tag);
   }
@@ -169,8 +184,36 @@ function update(){
   $('#showLoss').setAttribute('aria-pressed',String(options.badges));
   $('#sound').setAttribute('aria-pressed',String(options.audio));$('#sound use').setAttribute('href',options.audio?'#volume':'#mute');
   $('#sound').title=options.audio?'关闭音效 (M)':'打开音效 (M)';
+  $('#music').setAttribute('aria-pressed',String(options.music));
+  $('#music').title=options.music?'关闭背景音乐 (N)':'打开背景音乐 (N)';
   map.setAttribute('aria-label',labels[s.f]+'，勇士位于 '+stamp(s.x,s.y)+'，生命 '+s.hp+'，点击或用方向键移动');
 }
+const bgm=$('#bgm');
+let unlocked=false;
+function syncMusic(){
+  if(!options.music||document.hidden){bgm.pause();return}
+  if(!unlocked)return;
+  bgm.volume=s.won ? .10 : .26;
+  if(!bgm.paused)return;
+  if(!bgm.src)bgm.src='assets/clocktower.mp3';
+  bgm.play().catch(e=>{
+    if(e.name==='AbortError')return;
+    if(e.name==='NotAllowedError'){unlocked=false;return}
+    options.music=false;update();notify('背景音乐加载失败，点音符可重试');
+    bgm.removeAttribute('src');bgm.load()
+  })
+}
+function unlockMusic(e){
+  if(unlocked||e.target.closest?.('#music,#sound')||e.metaKey||e.altKey||e.ctrlKey)return;
+  if(e.type==='keydown'&&['n','m'].includes(e.key.toLowerCase()))return;
+  unlocked=true;syncMusic()
+}
+document.addEventListener('click',unlockMusic,true);
+document.addEventListener('keydown',unlockMusic,true);
+document.addEventListener('pointerup',unlockMusic,true);
+document.addEventListener('visibilitychange',syncMusic);
+window.addEventListener('pagehide',()=>bgm.pause());
+window.addEventListener('pageshow',syncMusic);
 let audio;
 function fx(type){
  if(!options.audio)return;
@@ -194,17 +237,18 @@ function fx(type){
  }catch{}
 }
 function toggle(k){
-  options[k]=!options[k];write('options',options);fx('ui');update();
-  if(k==='badges')notify(options.badges?'白字临界 · 蓝字反击次数 · 下排损血':'已隐藏怪物角标',1550);
+  options[k]=!options[k];write('options',options);
+  if(k==='music'){unlocked=true;syncMusic()}else fx('ui');
+  update();
+  if(k==='badges')notify(options.badges?'底部两档临界 · 蓝字反击 · 右下损血':'已隐藏怪物角标',1550);
   if(k==='glide')notify(options.glide?'按住连走，松开即停':'单步模式，每次按下走一格',1550)
 }
-function sprite(k,x,y,size,mirror=false){
+// 每帧 32×32 点阵，图集按 2 倍导出。角标只移动位置，不改变像素大小。
+function sprite(k,x,y,size=64){
   k=art(k);
   const ext=extra.indexOf(k),idx=ext<0?codes.indexOf(k):ext;
-  ctx.save();ctx.translate(Math.round(x),Math.round(y));
-  if(mirror)ctx.scale(-1,1);
-  ctx.drawImage(images[ext<0?0:9],idx*64,0,64,64,-Math.floor(size/2),-Math.floor(size/2),size,size);
-  ctx.restore();
+  const unit=size/32,align=n=>Math.round(n/unit)*unit-size/2;
+  ctx.drawImage(images[ext<0?0:9],idx*64,0,64,64,align(x),align(y),size,size);
 }
 const torches=[[[2,5],[10,5],[6,1],[4,10],[8,10]],[[1,3],[11,5],[4,6],[8,9]],[[3,2],[9,2],[3,6],[9,6],[3,10],[9,10]]];
 torches.push([[1,4],[11,4],[4,9],[8,9]],[[4,1],[8,1],[3,7],[9,7]],[[2,2],[10,2],[2,8],[10,8]],[[4,2],[8,2],[3,6],[9,6]],[[4,1],[8,1],[3,4],[9,4],[6,8]]);
@@ -212,7 +256,7 @@ function glow(x,y,rad,col){
   const a=ctx.createRadialGradient(x,y,1,x,y,rad);a.addColorStop(0,col);a.addColorStop(1,'#ffd28400');ctx.fillStyle=a;ctx.fillRect(x-rad,y-rad,rad*2,rad*2)
 }
 function torch(i,j,t){
- let x=i*56+28,y=j*56+28,n=Math.floor(t/127+i+j),f=Math.sin(n*5);
+ let x=center(i),y=center(j),n=Math.floor(t/127+i+j),f=Math.sin(n*5);
  glow(x,y-6,88+f*6,'#ff9e394d');
  ctx.fillStyle='#25182c';ctx.fillRect(x-6,y+1,12,19);ctx.fillRect(x-12,y+1,24,8);
  ctx.fillStyle='#ae7143';ctx.fillRect(x-3,y+3,5,14);ctx.fillRect(x-10,y+2,20,3);
@@ -226,7 +270,7 @@ function torch(i,j,t){
 function burst(x,y,type){
  const start=performance.now();
  const color=type==='fight'?'#ff8b70':type==='stairs'?'#9edcff':'#ffe478';
- for(let i=0;i<13;i++)particles.push({x:x*56+28,y:y*56+28,angle:i*2.4,power:25+i%5*8,start,color:i%3?color:'#fff9d0'})
+ for(let i=0;i<13;i++)particles.push({x:center(x),y:center(y),angle:i*2.4,power:25+i%5*8,start,color:i%3?color:'#fff9d0'})
 }
 function draw(now){
  requestAnimationFrame(draw);
@@ -234,35 +278,36 @@ function draw(now){
  lastDraw=now;
  let t=reduced?0:now;
  ctx.imageSmoothingEnabled=false;
- ctx.drawImage(images[s.f+1],0,0);
+ ctx.drawImage(images[s.f+1],0,0,map.width,map.height);
  torches[s.f].forEach(([x,y])=>torch(x,y,t));
  for(const p of trail){
-   ctx.fillStyle='#063941b0';ctx.fillRect(p.x*56+22,p.y*56+22,12,12);
-   ctx.fillStyle='#8cffe8';ctx.fillRect(p.x*56+24,p.y*56+24,8,8)
+   ctx.fillStyle='#063941b0';ctx.fillRect(center(p.x)-6,center(p.y)-6,12,12);
+   ctx.fillStyle='#8cffe8';ctx.fillRect(center(p.x)-4,center(p.y)-4,8,8)
  }
  for(let j=0;j<13;j++)for(let i=0;i<13;i++){
   let k=tile(s,i,j);if(k==='#'||k==='.')continue;
-  let x=i*56+28,y=j*56+28;
+  let x=center(i),y=center(j);
   if((k==='U'||k==='V')&&s.x===i&&s.y===j){
-    sprite(k,x-14,y-15,30);continue
+    sprite(k,x-14,y-14,32);continue
   }
   const item='bKrSpH'.includes(k)||k.startsWith('i_'),foe=!!enemies[k],boss=k==='X'||k==='m_q';
   const cycle=t/350+i+j*3;
   if(item)glow(x,y,35,k==='b'?'#5ea1ffbd':k==='r'?'#ff4f7499':'#ffe67c93');
+  const raised=foe&&options.badges;
   if(item||foe){
-    ctx.fillStyle='#241e3659';ctx.beginPath();ctx.ellipse(x,y+20,item?14:20,5,0,0,Math.PI*2);ctx.fill()
+    ctx.fillStyle='#241e3659';ctx.beginPath();ctx.ellipse(x,y+(raised?7:20),item?14:20,5,0,0,Math.PI*2);ctx.fill()
   }
   const yy=y+(item?Math.sin(cycle)*2.5-2:foe?Math.sin(cycle)*1.5:0);
-  if(item)sprite(tutorialGems[k]||k,x-4,yy-4,46);
-  else if(foe&&options.badges)sprite(k,x-6,yy-4,boss?51:46);
-  else sprite(k,x,yy,boss?60:55);
+  if(item)sprite(tutorialGems[k]||k,x-4,yy-4);
+  else if(raised)sprite(k,x,y-(boss?8:12));
+  else sprite(k,x,yy);
   if(foe&&isGuard(k)){
-    // 红底金纹旗，与右下战损和弓手左上的先攻标记错开。
-    ctx.fillStyle='#25142c';ctx.fillRect(x-27,y+6,17,20);
-    ctx.fillStyle='#c12f35';ctx.fillRect(x-25,y+8,13,16);
+    // 旗放在怪物右侧，左侧给先攻，底部两行完整留给数字。
+    ctx.fillStyle='#25142c';ctx.fillRect(x+18,y-32,14,18);
+    ctx.fillStyle='#c12f35';ctx.fillRect(x+20,y-30,10,14);
     ctx.fillStyle='#ffdb77';
-    for(let n=0;n<3;n++)ctx.fillRect(x-20-2*n,y+10+2*n,3+4*n,2);
-    ctx.fillRect(x-20,y+16,3,5)
+    for(let n=0;n<2;n++)ctx.fillRect(x+24-2*n,y-28+2*n,2+4*n,2);
+    ctx.fillRect(x+24,y-24,2,6)
   }
   if(item&&Math.sin(cycle*1.18)>.33){
     ctx.fillStyle='#fff8be';ctx.fillRect(x+16,yy-21,3,11);ctx.fillRect(x+12,yy-17,11,3)
@@ -270,16 +315,16 @@ function draw(now){
  }
  const marker=focusAt&&now-flashAt<1250?focusAt:hover;
  if(marker&&tile(s,marker.x,marker.y)!=='#'){
-   ctx.lineWidth=4;ctx.strokeStyle=marker===focusAt?'#ffb452':'#fffaac';ctx.strokeRect(marker.x*56+2,marker.y*56+2,52,52)
+   ctx.lineWidth=4;ctx.strokeStyle=marker===focusAt?'#ffb452':'#fffaac';ctx.strokeRect(marker.x*cell+2,marker.y*cell+2,cell-4,cell-4)
  }
- let px=s.x*56+28,py=s.y*56+28;
+ let px=center(s.x),py=center(s.y);
  if(motion&&!reduced){
   const f=Math.max(0,Math.min(1,(now-motion.time)/motion.ms));
-  px+=(motion.x-s.x)*(1-f)*56;py+=(motion.y-s.y)*(1-f)*56-Math.sin(f*Math.PI)*4;
+  px+=(motion.x-s.x)*(1-f)*cell;py+=(motion.y-s.y)*(1-f)*cell-Math.sin(f*Math.PI)*4;
   if(f>=1)motion=null;
  }
  ctx.fillStyle='#30311eaa';ctx.beginPath();ctx.ellipse(px,py+21,22,6,0,0,2*Math.PI);ctx.fill();
- glow(px,py,53,'#ffd55b82');sprite('P',px,py-2+Math.sin(t/390)*1.5,59);
+ glow(px,py,53,'#ffd55b82');sprite('P',px,py-2+Math.sin(t/390)*1.5);
  if(!motion){
   let y=py-38+Math.round(Math.sin(t/270)*2);
   for(let r=0;r<3;r++){ctx.fillStyle=['#563120','#ffcb41','#fff4a1'][r];for(let i=0;i<3;i++)ctx.fillRect(px-12+3*i+r*2,y+4*i+r,24-i*6-r*4,5-r)}
@@ -290,7 +335,7 @@ function draw(now){
   ctx.globalAlpha=1
  }else particles=[];
 }
-function hideHint(){$('#tip').hidden=true;hover=null}
+function hideHint(){clearTimeout(peekTimer);clearTimeout(peekEnd);$('#tip').hidden=true;hover=null}
 function tooltip(x,y){
  if(active||modal.open)return;
  hover={x,y};const k=tile(s,x,y);const tip=$('#tip');
@@ -298,8 +343,11 @@ function tooltip(x,y){
  let it=Tower.item(s,k);
  let tail=k==='U'?labels[s.f+1]:k==='V'?labels[s.f-1]:k==='final'?'集齐三枚钟印即可开启':
    doors[k]?'消耗 1 把'+doors[k][1]+'钥匙':it?itemBadge(it).desc:'';
- if(enemies[k])tail=forecast(k).desc;
- tip.textContent=names[k]+' · '+tail;tip.hidden=false;
+ if(enemies[k]){
+   tip.innerHTML=emblem(k)+'<div><strong>'+names[k]+'</strong><span>'+forecast(k).desc+'</span></div>';
+   paintIcons(tip)
+ }else tip.textContent=names[k]+' · '+tail;
+ tip.hidden=false;
  const left=map.offsetLeft+(x+.5)*map.clientWidth/13-tip.offsetWidth/2;
  tip.style.left=Math.min(map.clientWidth-tip.offsetWidth,Math.max(0,left))+'px';
  const top=map.offsetTop+y*map.clientWidth/13-tip.offsetHeight-6;
@@ -309,9 +357,28 @@ function gridPoint(ev){
  const r=map.getBoundingClientRect();
  return [Math.floor((ev.clientX-r.left)*13/r.width),Math.floor((ev.clientY-r.top)*13/r.height)]
 }
+// 触屏长按只看预报，松手时吞掉这一次点击，普通轻点仍直接行动。
+map.addEventListener('pointerdown',ev=>{
+ if(!ev.isPrimary)return;
+ inspecting=false;hideHint();
+ if(ev.pointerType==='mouse'||active||s.won)return;
+ const [x,y]=gridPoint(ev);
+ if(enemies[tile(s,x,y)])peekTimer=setTimeout(()=>{
+    inspecting=true;tooltip(x,y)
+ },360)
+});
 map.addEventListener('pointermove',ev=>{if(ev.pointerType==='mouse')tooltip(...gridPoint(ev))});
-map.addEventListener('pointerleave',hideHint);
-map.addEventListener('click',ev=>{if(ev.detail)aim(...gridPoint(ev))});
+map.addEventListener('pointerleave',ev=>{if(ev.pointerType==='mouse')hideHint()});
+map.addEventListener('pointerup',()=>{
+ clearTimeout(peekTimer);
+ if(inspecting)peekEnd=setTimeout(hideHint,3100)
+});
+map.addEventListener('pointercancel',hideHint);
+map.addEventListener('contextmenu',ev=>ev.preventDefault());
+map.addEventListener('click',ev=>{
+ if(inspecting){inspecting=false;return}
+ if(ev.detail)aim(...gridPoint(ev))
+});
 // 每次输入接管当前路线。逻辑坐标先落格，动画不阻塞下一个指令。
 let walkTimer=0,downToken=null;
 function halt(){
@@ -481,6 +548,7 @@ function floorGuide(f){
   const hint=f===5?'<div class="forkGuide"><span>'+emblem('i_S10')+' 西北水银井 · 攻 +3</span><span>'+emblem('i_H10')+' 东侧断流槽 · 防 +2</span></div>排水井有两把蓝钥匙。七楼矿印旁还有红钥匙。':'';
   return '<div class="guide">'+strategy[f]+hint+(f===2?'':'<div class="roomKeys">本层余钥 / 余门 '+stats+'</div>')+'</div>'
 }
+const twoGains='两档临界都从当前攻击算起。比如石卫在你有 10 攻时显示 +2/+6，加 2 攻打 3 轮，加 6 攻打 2 轮。若加 1 攻就能跳过多轮，第二个数接着算下一档。';
 function book(f=s.f){
  const group=new Map();
  for(let y=0;y<13;y++)for(let x=0;x<13;x++){
@@ -494,7 +562,7 @@ function book(f=s.f){
  for(const [k,n] of [...group].sort(([a],[b])=>order(a)-order(b))){
    const e=Tower.enemy(s,k),gone=!n,p=forecast(k);
    const color=gone?'gone':p.tone==='fatal'?'red':'green';
-   rows+='<span class="foeName '+(gone?'gone':order(k)?'':'accent')+'">'+emblem(k)+e.name+(n>1?' <small>×'+n+'</small>':'')+'</span><span>'+e.hp+'</span><span>'+e.atk+'</span><span>'+e.def+'</span><b class="'+color+'">'+(gone?'已清':p.loss)+'</b><b>'+(gone?'—':p.threshold)+'</b><b class="counter">'+(gone?'—':p.count)+'</b>';
+   rows+='<span class="foeName '+(gone?'gone':order(k)?'':'accent')+'">'+emblem(k)+e.name+(n>1?' <small>×'+n+'</small>':'')+'</span><span>'+e.hp+'</span><span>'+e.atk+'</span><span>'+e.def+'</span><b class="'+color+'">'+(gone?'已清':p.loss)+'</b><b class="bookGains" title="'+p.desc+'">'+(gone?'—':p.threshold)+'</b><b class="counter">'+(gone?'—':p.count)+'</b>';
    if(e.trait){
     const preview=!gone&&e.xp&&s.xp+e.xp>=next&&s.f>=3&&damage(s,k)<s.hp;
    rows+='<div class="trait"><span class="'+(e.first?'red':'')+'">'+e.trait+'</span>'+
@@ -505,7 +573,7 @@ function book(f=s.f){
  dialog('怪物图鉴','<div class="floortabs">'+tabs+'</div><h3 class="areaTitle">'+labels[f]+'<small>攻 '+s.atk+'　防 '+s.def+'</small></h3>'+
  floorGuide(f)+'<div class="enemies '+(f>=3?'detailed':'')+'"><small>怪物</small><small>生命</small><small>攻</small><small>防</small><small>损血</small><small>临界</small><small>反击</small>'+rows+'</div>'+
  ([...group.keys()].some(k=>enemies[k].first)?'<p><b class="red">先</b>　弓手在你出手前射一箭，已计入反击次数和损血。</p>':'')+
- '<p class="muted">白字表示少打一轮所差的攻击，无法破防时显示破防差值。蓝字为敌人出手次数。每击有伤害时，加 1 防省下的血量等于蓝字。无伤时再加防省 0 血。</p>',
+ '<p class="muted">'+twoGains+' 损血为 ∞ 时第一档是破防。蓝字是敌人的出手次数，每击有伤害时，加 1 防省下等量的血。</p>',
  [[options.badges?'隐藏怪物角标':'显示怪物角标',()=>toggle('badges')],['返回地图',null,true]],true);
  all('[data-level]').forEach(btn=>btn.onclick=()=>book(+btn.dataset.level))
 }
@@ -540,10 +608,11 @@ function help(){
  '<p><b class="accent">红旗标出守关怪。</b>五楼两井打通任一边即可上楼，另一边可留待折返。五楼两间蓝门房分别加攻和加防。六楼排水井的两把蓝钥匙能用来补拿装备或回五楼开门。</p>'+
  '<p>'+emblem('i_r')+' 炉印室的红钥匙可先开六楼水银井或断流槽。到七楼的矿印室拿到下一把，再回六楼开另一扇。</p>'+
  '<p><b class="green">四楼起，除铸王外每只怪给 1 经验。</b>先扣血再升级，每级攻防各 +2。累计经验达到 '+Tower.thresholds.slice(1).join('、')+' 时依次升至 2～'+Tower.thresholds.length+' 级。首次升级另补齐教程继承值距 15 攻、12 防的差额，保留本章所有加成。</p>'+
- '<p>怪物右下角依次为白色攻击临界、<b class="counter">蓝色反击次数</b>、预计损血。红字表示打不过。无法破防时白字表示破防所需攻击。</p>'+
+ '<p>怪物脚下白字是攻击临界，<b class="counter">蓝字是反击次数</b>，右下角是预计损血，红字表示打不过。'+twoGains+' 只剩一档就显示一个数，一击击败时留空。损血为 ∞ 时第一档是破防。</p>'+
  '<p>通常你先手。标有「先」的弓手额外射一箭。敌人每次攻击有伤害时，加 1 防能省下与反击次数相同的血。图鉴可查每种怪物的特点和经验。</p>'+
- '<p>轻按方向走一格，按住连走，松开即停。关闭连走后每按一次只走一格。贴着门或怪物按方向会直接结算。点地图可自动寻路，途中可以改道。</p>'+
- '<p class="muted">方向键或 WASD 移动，Esc 停止，G 连走，Z 撤销，B 图鉴，V 战损，P 存档。</p>',[['继续探索',null,true]],true)
+ '<p>轻按方向走一格，按住连走，松开即停。关闭连走后每按一次走一格。点地图可自动寻路，途中可以改道。轻点怪物或门直接结算。手机长按怪物、电脑悬停可看放大图和两档反击预报。</p>'+
+ '<p><b class="accent">通关评分</b>　登顶得 5000 分，每点余血加 30 分，每点经验加 20 分。步数、时间和撤销不扣分。6000 分为 A，7500 分为 S，9000 分为 SS，10000 分为 SSS，低于 6000 分为 B。</p>'+
+ '<p class="muted">方向键或 WASD 移动，Esc 停止，G 连走，Z 撤销，B 图鉴，V 战损，P 存档。顶部音符切换背景音乐（N），喇叭切换音效（M）。</p>',[['继续探索',null,true]],true)
 }
 // 按真实行动顺序复盘。只需回放发生过的事件，存档无需保留第二份战斗日志。
 function battleReport(){
@@ -566,17 +635,29 @@ function battleReport(){
  return '<div class="resultHeader">后五层 · '+fights+' 战 · 开门 '+keys+'/21 · 总损血 '+sum+'</div>'+rows.join('')
 }
 function victory(){
- let best=Math.max(Number(fetchData('best8'))||0,s.hp);
+ const v=Tower.score(s);
+ if(!v)return;
+ syncMusic();
+ const best=Math.max(Number(fetchData('best8'))||0,s.hp);
+ const last=Number(fetchData('bestScore'))||0,record=Math.max(last,v.total);
  write('best8',best);
- dialog('通关结算','<div class="win">'+emblem('bell')+'<strong>钟声再次响起</strong><p>你击败了失声的铸王，登顶八层魔塔！</p></div>'+
- '<div class="box"><div class="line">剩余生命<strong>'+s.hp+'</strong></div><div class="line">移动步数<strong>'+s.steps+'</strong></div><div class="line">等级 / 经验<strong>Lv.'+s.level+' / '+s.xp+'</strong></div><div class="line">攻击 / 防御<strong>'+s.atk+' / '+s.def+'</strong></div><div class="line">历史最高剩余生命<strong>'+best+'</strong></div></div>'+battleReport(),[['查看地图'],['再来一局',reset,true]],true)
+ if(record>last)write('bestScore',record);
+ const next=v.next?'距 '+v.next.rank+' 还差 '+v.next.gap+' 分':'已获最高评级';
+ dialog('通关结算','<div class="scoreBanner"><div><strong id="grade">'+v.rank+'</strong><span>通关评级</span></div>'+
+  '<div><div class="scoreTitle">'+emblem('bell')+' 钟声再次响起</div><div><strong id="points">'+v.total+'</strong> 分</div>'+
+  '<small>'+next+'</small></div></div>'+
+  '<div class="scoreStats"><div>八层登顶<b>'+v.base+'</b></div><div>余血 '+s.hp+' × 30<b>+'+v.health+'</b></div><div>经验 '+s.xp+' × 20<b>+'+v.experience+'</b></div></div>'+
+  '<div class="line personal"><strong>'+(last&&v.total>last?'刷新纪录 · ':'')+'最高分 '+record+'</strong><span>最高余血 '+best+'</span></div>'+
+  '<div class="finalStats">Lv.'+s.level+'　攻击 '+s.atk+'　防御 '+s.def+'　'+s.steps+' 步</div>'+
+  '<details class="review"><summary>查看守关战损</summary>'+battleReport()+'</details>',
+  [['查看地图'],['再来一局',reset,true]],true)
 }
 $('#close').onclick=()=>modal.close();
 modal.addEventListener('click',ev=>{if(ev.target===modal){let r=modal.getBoundingClientRect();if(ev.clientX<r.left||ev.clientX>r.right||ev.clientY<r.top||ev.clientY>r.bottom)modal.close()}});
-const commands={book,saves,undo,reset,help,glide:()=>toggle('glide'),showLoss:()=>toggle('badges'),sound:()=>toggle('audio')};
+const commands={book,saves,undo,reset,help,glide:()=>toggle('glide'),showLoss:()=>toggle('badges'),sound:()=>toggle('audio'),music:()=>toggle('music')};
 for(let [id,fun] of Object.entries(commands))$('#'+id).onclick=()=>{
- if(!['sound','showLoss'].includes(id))halt();
- if(id!=='sound'&&id!=='showLoss')fx('ui');fun()
+ if(!['sound','music','showLoss'].includes(id)){halt();fx('ui')}
+ fun()
 };
 const arrows={arrowup:'up',arrowleft:'left',arrowdown:'down',arrowright:'right',w:'up',a:'left',s:'down',d:'right'};
 document.addEventListener('keydown',e=>{
@@ -585,7 +666,7 @@ document.addEventListener('keydown',e=>{
  if(arrows[k]){e.preventDefault();if(!e.repeat)direction(arrows[k],e.code||k);return}
  if(k==='escape'||k===' '&&active){e.preventDefault();halt();return}
  if(e.repeat)return;
- let cmd={b:'book',z:'undo',p:'saves',m:'sound',v:'showLoss',h:'help',g:'glide'}[k];
+ let cmd={b:'book',z:'undo',p:'saves',m:'sound',n:'music',v:'showLoss',h:'help',g:'glide'}[k];
  if(cmd){e.preventDefault();$('#'+cmd).click()}
 });
 window.addEventListener('keyup',e=>release(e.code||e.key.toLowerCase()),true);
