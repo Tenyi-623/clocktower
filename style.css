@@ -204,6 +204,7 @@ dialog.wide{width:min(560px,94vw)}
 }
 /* 八层标记与背包 */
 [data-s].extra{background-image:url("assets/extra.png?v=6")}
+[data-s].walker{background-image:var(--step-sheet);background-position-y:var(--step-row,0%)}
 .power,.keyring{display:contents}
 #world:not(.second) .chapter{display:none}
 .diamonds{gap:5px}
@@ -374,7 +375,7 @@ dialog.wide{width:min(560px,94vw)}
 }
 @container(max-width:420px){
  .monsterTag{font-size:2.04cqw;letter-spacing:-.045em;-webkit-text-stroke:.10em #090b1c}
- .monsterTag .breakpoints,.monsterTag .cost{height:1.75cqw}
+ .monsterTag .breakpoints,.monsterTag .cost{height:1.56cqw}
  #tip{font-size:12px;padding:6px 8px}
 }
 @media (max-height:580px) and (orientation:landscape){

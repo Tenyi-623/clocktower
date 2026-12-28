@@ -4,7 +4,12 @@ const $=s=>document.querySelector(s), all=s=>Array.from(document.querySelectorAl
 const map=$('#map'), ctx=map.getContext('2d'), modal=$('#modal'), content=$('#content');
 const cell=64,center=i=>i*cell+cell/2;
 const {maps,initial,migrate,path,step,damage,critical,counters,tile,enemies,names,floors:labels}=Tower;
-const images=['assets/figures.png?v=6','assets/floor1.png','assets/floor2.png','assets/floor3.png','assets/floor4.png','assets/floor5.png','assets/floor6.png','assets/floor7.png','assets/floor8.png','assets/extra.png?v=6'].map(src=>{const img=new Image();img.src=src;return img});
+const images=['assets/figures.png?v=6','assets/floor1.png','assets/floor2.png','assets/floor3.png','assets/floor4.png','assets/floor5.png','assets/floor6.png','assets/floor7.png','assets/floor8.png','assets/extra.png?v=6','assets/steps.png'].map(src=>{const img=new Image();img.src=src;return img});
+// 怪物每列一种外形，上下两行分别为左、右脚落地的姿势。
+const poses='T B J A W L R X m_a m_e m_f m_h m_o m_p m_q'.split(' ');
+const stepSheet=images[10],stepMs=350;
+let stance=0;
+document.documentElement.style.setProperty('--step-sheet','url("'+stepSheet.src+'")');
 const codes='P K D r S H p T B J A W L R X bell b heart book disk undo reset U V'.split(' ');
 const extra=['m_a','m_e','m_f','m_h','m_o','m_p','m_q','i_S5','i_S10','i_H5','i_H10',
  'i_a1','i_a2','i_a3','i_d1','i_d2','i_d3','i_st','i_sf','i_sm','i_b','i_r','blueDoor','redDoor','final'];
@@ -24,14 +29,17 @@ const strategy=[
  '西廊看防御，东廊看攻击。王座两侧共能补 40 血。'
 ];
 const dirs={up:[0,-1],left:[-1,0],down:[0,1],right:[1,0]};
-const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const motionPreference=matchMedia('(prefers-reduced-motion: reduce)');
+let reduced=motionPreference.matches;
+motionPreference.addEventListener?.('change',e=>{reduced=e.matches});
 const stamp=(x,y)=>String.fromCharCode(65+x)+(y+1);
 const emblem=k=>'<i data-s="'+k+'"></i>';
 const paintIcons=(root=document)=>root.querySelectorAll('[data-s]').forEach(el=>{
- const id=art(el.dataset.s),ext=extra.includes(id),list=ext?extra:codes;
+ const id=art(el.dataset.s),walking=poses.includes(id),ext=extra.includes(id),list=walking?poses:ext?extra:codes;
  el.classList.toggle('extra',ext);
- el.style.backgroundSize=list.length*100+'% 100%';
- el.style.backgroundPosition=100*list.indexOf(id)/(list.length-1)+'% 0%'
+ el.classList.toggle('walker',walking);
+ el.style.backgroundSize=list.length*100+'% '+(walking?'200%':'100%');
+ el.style.backgroundPositionX=100*list.indexOf(id)/(list.length-1)+'%'
 });
 const copy=v=>JSON.parse(JSON.stringify(v));
 const key='clocktower.8floor.v5.',olderKeys=['clocktower.8floor.v4.','clocktower.8floor.v3.','clocktower.8floor.v2.','clocktower.3floor.v1.'];
@@ -277,6 +285,11 @@ function draw(now){
  if(now-lastDraw<(motion?12:33)||document.hidden)return;
  lastDraw=now;
  let t=reduced?0:now;
+ const frame=Math.floor(t/stepMs)%2;
+ if(stance!==frame){
+  stance=frame;
+  document.documentElement.style.setProperty('--step-row',stance?'100%':'0%')
+ }
  ctx.imageSmoothingEnabled=false;
  ctx.drawImage(images[s.f+1],0,0,map.width,map.height);
  torches[s.f].forEach(([x,y])=>torch(x,y,t));
@@ -290,16 +303,19 @@ function draw(now){
   if((k==='U'||k==='V')&&s.x===i&&s.y===j){
     sprite(k,x-14,y-14,32);continue
   }
-  const item='bKrSpH'.includes(k)||k.startsWith('i_'),foe=!!enemies[k],boss=k==='X'||k==='m_q';
+  const item='bKrSpH'.includes(k)||k.startsWith('i_'),foe=!!enemies[k];
   const cycle=t/350+i+j*3;
   if(item)glow(x,y,35,k==='b'?'#5ea1ffbd':k==='r'?'#ff4f7499':'#ffe67c93');
   const raised=foe&&options.badges;
   if(item||foe){
     ctx.fillStyle='#241e3659';ctx.beginPath();ctx.ellipse(x,y+(raised?7:20),item?14:20,5,0,0,Math.PI*2);ctx.fill()
   }
-  const yy=y+(item?Math.sin(cycle)*2.5-2:foe?Math.sin(cycle)*1.5:0);
+  const yy=y+(item?Math.sin(cycle)*2.5-2:0);
   if(item)sprite(tutorialGems[k]||k,x-4,yy-4);
-  else if(raised)sprite(k,x,y-(boss?8:12));
+  else if(foe){
+    const col=poses.indexOf(art(k));
+    ctx.drawImage(stepSheet,col*cell,stance*cell,cell,cell,i*cell,j*cell-(raised?12:0),cell,cell)
+  }
   else sprite(k,x,yy);
   if(foe&&isGuard(k)){
     // 旗放在怪物右侧，左侧给先攻，底部两行完整留给数字。
