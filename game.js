@@ -8,6 +8,12 @@ const images=['assets/figures.png?v=6','assets/floor1.png','assets/floor2.png','
 // 怪物每列一种外形，上下两行分别为左、右脚落地的姿势。
 const poses='T B J A W L R X m_a m_e m_f m_h m_o m_p m_q'.split(' ');
 const stepSheet=images[10],stepMs=350;
+const heroSheet=new Image(),practiceFloor=new Image();
+heroSheet.src='assets/hero.png';
+practiceFloor.src='assets/floor0.png';
+images.push(heroSheet,practiceFloor);
+const directions=['down','left','right','up'];
+let facing='down',foot=0;
 let stance=0;
 document.documentElement.style.setProperty('--step-sheet','url("'+stepSheet.src+'")');
 const codes='P K D r S H p T B J A W L R X bell b heart book disk undo reset U V'.split(' ');
@@ -28,6 +34,22 @@ const strategy=[
  '矿印旁有红钥匙，可回六楼。锁链刀客在 55 攻时少反击一次。',
  '西廊看防御，东廊看攻击。王座两侧共能补 40 血。'
 ];
+const floorTitle=f=>f===-1?'启程练习场':labels[f];
+const lessons=[
+ ['拾取黄钥匙','点金框里的钥匙，勇士会自动走过去。也可以用方向键移动。'],
+ ['打开黄门','走到黄门前，再往前走一步。开门消耗一把同色钥匙。'],
+ ['挑战石卫','蓝色 ×3 是反击次数，黄字 30 是预计损血。碰到石卫试一试。'],
+ ['喝下血瓶','刚才损失了 30 点生命。走到血瓶上，正好补回 30 点。'],
+ ['用红宝石加攻','石卫脚下的 +2/+6 表示加攻临界。拿到红宝石，能少挨一次反击。'],
+ ['用蓝宝石加防','石卫只会反击 2 次了。再加 2 防，每次少掉 2 血。'],
+ ['再战石卫','现在只损 16 血。留意每轮的伤害，看看比第一战少了多少。'],
+ ['抵消伤害','大蓝宝石加 3 防。防御达到守晶兽的攻击力 10，就不会掉血。'],
+ ['装备短剑','短剑加 5 攻，捡起就生效。装备和宝石的加成可以叠加。'],
+ ['无伤战斗','绿字 0 表示不会掉血。守晶兽依然能反击，试着击败它。'],
+ ['踏上楼梯','一楼起战斗直接结算，生命和攻防从初始值开始。练习道具留在这里。']
+];
+let nextGoal=null,goalTrail=[],returnTo=null;
+const practiceLog=()=>[{text:'沿着亮框走，拿到黄钥匙。',type:'good'},{text:'练习层只有一条路。'}];
 const dirs={up:[0,-1],left:[-1,0],down:[0,1],right:[1,0]};
 const motionPreference=matchMedia('(prefers-reduced-motion: reduce)');
 let reduced=motionPreference.matches;
@@ -64,14 +86,15 @@ function notify(msg,ms=1900){
 }
 const freshLog=()=>[{text:'拾取前方的黄钥匙。',type:'good'},{text:'击败三楼领主，进入沉钟铸城。'}];
 const chapterLog=()=>[{text:'正前方血瓶 +80，剑盾都能拿。',type:'good'},{text:'打赢 4 场，先升到 2 级。'},{text:'红旗标出守关怪，图鉴可查。'}];
-let s=initial(),logs=freshLog(),history=[],active=false,hover=null,trail=[],motion=null,particles=[],lastDraw=0;
+let s=Tower.practice(),logs=practiceLog(),history=[],active=false,hover=null,trail=[],motion=null,particles=[],lastDraw=0;
 // 旧版 loss 只控制单行损血。新版双行角标默认显示，保留旧存档和音效偏好。
 const prefs=fetchData('options');
 let options={audio:prefs?.audio!==false,music:prefs?.music??(prefs?.audio!==false),badges:prefs?.badges!==false,glide:prefs?.glide!==false};
 let checkpoint=null;
-const snap=()=>({s:copy(s),logs:copy(logs)});
+const snap=()=>({s:copy(s),logs:copy(logs),facing});
 function restore(value){
   s=copy(value.s);logs=Array.isArray(value.logs)?copy(value.logs).slice(0,3):[];
+  facing=directions.includes(value.facing)?value.facing:'down';
   $('#bgm').volume=s.won ? .10 : .26;
   motion=null;trail=[];particles=[];hideHint();$('#toast').hidden=true;$('#rise').hidden=true;focusAt=null;
 }
@@ -84,19 +107,20 @@ function upgrade(v){
   const oldMap=oldChapter(v);
   const state=(oldMap&&v.checkpoint?.s?.f===3?migrate(v.checkpoint.s):null)??migrate(v.s);
   if(!state)return null;
-  return {s:state,logs:oldSix(v)?[{text:'王室剑盾和两扇红门，先走哪边？',type:'good'},{text:'排水井可取两把蓝钥匙。'}]:oldMap||v.s.f===2&&v.s.won?chapterLog():v.s.level===undefined?freshLog():v.logs}
+  return {s:state,facing:v.facing,logs:oldSix(v)?[{text:'王室剑盾和两扇红门，先走哪边？',type:'good'},{text:'排水井可取两把蓝钥匙。'}]:oldMap||v.s.f===2&&v.s.won?chapterLog():v.s.level===undefined?freshLog():v.logs}
 }
 function resume(v){
   const migrated=upgrade(v);
   if(!migrated)return false;
   restore(migrated);
+  returnTo=s.f===-1&&v.returnTo?.s?.f>=0&&upgrade(v.returnTo)?v.returnTo:null;
   history=!oldChapter(v)&&!oldSix(v)&&Array.isArray(v.history)?v.history.slice(-140).map(upgrade).filter(Boolean):[];
   checkpoint=oldChapter(v)||v.s.f===2&&v.s.won?snap():upgrade(v.checkpoint);
   return true
 }
 const old=fetchData('current');
 const loaded=resume(old);
-function payload(){return {...snap(),history,checkpoint}}
+function payload(){return {...snap(),history,checkpoint,...(returnTo?{returnTo}:{})}}
 function saveAuto(){write('current',payload())}
 function line(text,type=''){logs=[{text,type},...logs].slice(0,3)}
 function forecast(k){
@@ -160,7 +184,7 @@ function updateBadges(){
 const gateCells=maps.map((rows,f)=>rows.flatMap((row,y)=>Array.from(row,(k,x)=>({x,y,k})))
   .filter(p=>isGuard(p.k,f)||p.k==='m_q').sort((a,b)=>a.x-b.x));
 function guardCost(){
-  const tag=$('#guardCost'),guards=gateCells[s.f];
+  const tag=$('#guardCost'),guards=gateCells[s.f]||[];
   tag.hidden=!guards.length;
   if(!guards.length)return;
   const clear=guards.some(({x,y})=>tile(s,x,y)==='.');
@@ -171,10 +195,30 @@ function guardCost(){
     return label+' '+(Number.isFinite(n)?'−'+n:'未破防')
   }).join('  ')
 }
+function updateLesson(){
+ const practice=s.f===-1,box=$('#lesson'),skip=$('#skipTutorial');
+ $('#world').classList.toggle('training',practice);
+ box.hidden=skip.hidden=!practice;
+ nextGoal=null;goalTrail=[];
+ if(!practice)return;
+ const i=s.cleared.length,target=Tower.lesson[i],last=i===lessons.length-1;
+ nextGoal=target;
+ goalTrail=path(s,target.x,target.y)?.slice(0,-1)||[];
+ skip.textContent=returnTo?'返回原进度':'跳过教学';
+ const [title,desc]=lessons[i];
+ const noBadges=!options.badges&&[2,4,9].includes(i);
+ $('#lessonTitle').textContent=title;
+ $('#lessonCount').textContent=String(i+1).padStart(2,'0')+' / '+lessons.length;
+ $('#lessonText').textContent=noBadges?'点顶部眼睛图标显示反击、临界和预计损血。也可以沿金框继续练习。':
+  last&&returnTo?'走上楼梯即可回到原进度。练习中的攻防、生命和步数不会带回去。':desc;
+ $('#lessonArt').innerHTML=emblem(tutorialGems[target.code]||target.code);
+ paintIcons(box)
+}
 function update(){
+  updateLesson();
   updateBadges();
   guardCost();
-  $('#floorNo').textContent=(s.f+1)+'F';$('#floorName').textContent=labels[s.f];
+  $('#floorNo').textContent=(s.f+1)+'F';$('#floorName').textContent=floorTitle(s.f);
   all('.diamonds i').forEach((el,i)=>el.classList.toggle('lit',i<=s.f));
   $('#world').classList.toggle('second',s.f>=3);
   for(let k of ['hp','atk','def','keys','blue','red','seals'])$('#'+k).textContent=s[k];
@@ -194,7 +238,7 @@ function update(){
   $('#sound').title=options.audio?'关闭音效 (M)':'打开音效 (M)';
   $('#music').setAttribute('aria-pressed',String(options.music));
   $('#music').title=options.music?'关闭背景音乐 (N)':'打开背景音乐 (N)';
-  map.setAttribute('aria-label',labels[s.f]+'，勇士位于 '+stamp(s.x,s.y)+'，生命 '+s.hp+'，点击或用方向键移动');
+  map.setAttribute('aria-label',floorTitle(s.f)+'，勇士位于 '+stamp(s.x,s.y)+'，生命 '+s.hp+'，点击或用方向键移动');
 }
 const bgm=$('#bgm');
 let unlocked=false;
@@ -259,6 +303,7 @@ function sprite(k,x,y,size=64){
   ctx.drawImage(images[ext<0?0:9],idx*64,0,64,64,align(x),align(y),size,size);
 }
 const torches=[[[2,5],[10,5],[6,1],[4,10],[8,10]],[[1,3],[11,5],[4,6],[8,9]],[[3,2],[9,2],[3,6],[9,6],[3,10],[9,10]]];
+const practiceLights=[[3,3],[8,3],[5,6],[10,6],[2,9],[7,9]];
 torches.push([[1,4],[11,4],[4,9],[8,9]],[[4,1],[8,1],[3,7],[9,7]],[[2,2],[10,2],[2,8],[10,8]],[[4,2],[8,2],[3,6],[9,6]],[[4,1],[8,1],[3,4],[9,4],[6,8]]);
 function glow(x,y,rad,col){
   const a=ctx.createRadialGradient(x,y,1,x,y,rad);a.addColorStop(0,col);a.addColorStop(1,'#ffd28400');ctx.fillStyle=a;ctx.fillRect(x-rad,y-rad,rad*2,rad*2)
@@ -280,6 +325,23 @@ function burst(x,y,type){
  const color=type==='fight'?'#ff8b70':type==='stairs'?'#9edcff':'#ffe478';
  for(let i=0;i<13;i++)particles.push({x:center(x),y:center(y),angle:i*2.4,power:25+i%5*8,start,color:i%3?color:'#fff9d0'})
 }
+function guidePath(t){
+ if(!nextGoal)return;
+ const x=center(nextGoal.x),y=center(nextGoal.y);
+ if(!active){
+   for(const p of goalTrail){
+     const a=center(p.x),b=center(p.y);
+     ctx.fillStyle='#2e485d';ctx.fillRect(a-6,b-6,12,12);
+     ctx.fillStyle='#74ffe6';ctx.fillRect(a-4,b-4,8,8)
+   }
+ }
+ glow(x,y,55+Math.sin(t/260)*6,'#ffed73ab');
+ for(const dx of [-1,1])for(const dy of [-1,1]){
+  const a=x+dx*32,b=y+dy*32;
+  ctx.fillStyle='#69321b';ctx.fillRect(a,b,-dx*19,-dy*7);ctx.fillRect(a,b,-dx*7,-dy*19);
+  ctx.fillStyle='#ffff9c';ctx.fillRect(a,b,-dx*17,-dy*4);ctx.fillRect(a,b,-dx*4,-dy*17)
+ }
+}
 function draw(now){
  requestAnimationFrame(draw);
  if(now-lastDraw<(motion?12:33)||document.hidden)return;
@@ -291,8 +353,9 @@ function draw(now){
   document.documentElement.style.setProperty('--step-row',stance?'100%':'0%')
  }
  ctx.imageSmoothingEnabled=false;
- ctx.drawImage(images[s.f+1],0,0,map.width,map.height);
- torches[s.f].forEach(([x,y])=>torch(x,y,t));
+ ctx.drawImage(s.f===-1?practiceFloor:images[s.f+1],0,0,map.width,map.height);
+ (s.f===-1?practiceLights:torches[s.f]).forEach(([x,y])=>torch(x,y,t));
+ guidePath(t);
  for(const p of trail){
    ctx.fillStyle='#063941b0';ctx.fillRect(center(p.x)-6,center(p.y)-6,12,12);
    ctx.fillStyle='#8cffe8';ctx.fillRect(center(p.x)-4,center(p.y)-4,8,8)
@@ -336,11 +399,14 @@ function draw(now){
  let px=center(s.x),py=center(s.y);
  if(motion&&!reduced){
   const f=Math.max(0,Math.min(1,(now-motion.time)/motion.ms));
-  px+=(motion.x-s.x)*(1-f)*cell;py+=(motion.y-s.y)*(1-f)*cell-Math.sin(f*Math.PI)*4;
+  px+=(motion.x-s.x)*(1-f)*cell;py+=(motion.y-s.y)*(1-f)*cell;
   if(f>=1)motion=null;
  }
  ctx.fillStyle='#30311eaa';ctx.beginPath();ctx.ellipse(px,py+21,22,6,0,0,2*Math.PI);ctx.fill();
- glow(px,py,53,'#ffd55b82');sprite('P',px,py-2+Math.sin(t/390)*1.5);
+ glow(px,py,53,'#ffd55b82');
+ const stride=motion&&!reduced?foot:0;
+ ctx.drawImage(heroSheet,stride*cell,directions.indexOf(facing)*cell,cell,cell,
+  Math.round(px/2)*2-cell/2,Math.round(py/2)*2-cell/2-2,cell,cell);
  if(!motion){
   let y=py-38+Math.round(Math.sin(t/270)*2);
   for(let r=0;r<3;r++){ctx.fillStyle=['#563120','#ffcb41','#fff4a1'][r];for(let i=0;i<3;i++)ctx.fillRect(px-12+3*i+r*2,y+4*i+r,24-i*6-r*4,5-r)}
@@ -424,6 +490,10 @@ function travel(route,d=''){
   const previous={x:s.x,y:s.y,atk:s.atk,def:s.def,time:performance.now(),ms:speed};
   const result=step(s,x,y);
   if(!result.ok){halt();notify(result.message);update();return}
+  facing=x>previous.x?'right':x<previous.x?'left':y>previous.y?'down':'up';
+  foot=foot===1?2:1;
+  if(result.kind==='graduate'){leavePractice();return}
+  if(result.turn){showRound(result.turn);return}
   const changed=result.kind==='stairs'||result.kind==='chapter';
   motion=changed||!speed||reduced?null:previous;
   if(result.kind!=='move'){
@@ -443,10 +513,11 @@ function travel(route,d=''){
    burst(s.x,s.y,result.levels?'rise':result.kind)
   }
   if(result.kind!=='move'||s.steps%2===0)fx(result.levels?'rise':changed?'stairs':result.kind);
-  if(walking&&options.glide&&['item','move'].includes(result.kind)){
+  if(walking&&options.glide&&(result.kind==='move'||s.f>=0&&result.kind==='item')){
     const [dx,dy]=dirs[d],nx=s.x+dx,ny=s.y+dy,next=tile(s,nx,ny);
     if(next==='.'||Tower.item(s,next))route.push({x:nx,y:ny})
   }
+  if(firstStep&&walking&&route.length&&motion)motion.ms=130;
   trail=walking?[]:route;
   if(!route.length||changed||s.won){
     active=false;trail=[];saveAuto();
@@ -480,7 +551,7 @@ window.addEventListener('pagehide',halt);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)halt()});
 // 给出挡路的第一个事件，既不穿过它，也不代替玩家开门或战斗。
 function obstacle(x,y){
- let empty={...s,cleared:maps[s.f].flatMap((r,j)=>Array.from(r,(k,i)=>s.f*169+j*13+i))};
+ let empty={...s,cleared:Tower.rows(s.f).flatMap((r,j)=>Array.from(r,(k,i)=>s.f*169+j*13+i))};
  return path(empty,x,y)?.find(p=>tile(s,p.x,p.y)!=='.')
 }
 function aim(x,y,d=''){
@@ -518,7 +589,78 @@ function undo(){
  if(!history.length){notify('没有可撤销的操作');return}
  restore(history.pop());saveAuto();update();fx('ui');notify('已撤销上一次操作',900)
 }
+function beginPractice(){
+ halt();
+ if(s.f!==-1)returnTo=payload();
+ restore({s:Tower.practice(),logs:practiceLog(),facing:'right'});
+ history=[];checkpoint=null;update();saveAuto();
+}
+function leavePractice(){
+ halt();
+ const back=returnTo;
+ returnTo=null;
+ if(!back||!resume(back)){
+   restore({s:initial(),logs:freshLog(),facing:'up'});history=[];checkpoint=null
+ }
+ update();saveAuto();fx('stairs');
+ if(s.won)victory();
+ else notify(back?'已回到原进度':'进入一楼，战斗将直接结算。',2100)
+}
+$('#skipTutorial').onclick=leavePractice;
+
+function retreat(){
+ if(!s.duel)return;
+ modal.close();
+ if(history.length)undo();
+ else{
+   s.hp=s.duel.start;delete s.duel;
+   update();saveAuto()
+ }
+}
+function showRound(turn,silent=false){
+ halt();
+ const e=enemies[turn.code],remaining=turn.enemyHp;
+ const hit=s.atk-e.def,retaliation=Math.max(0,e.atk-s.def);
+ const total=Math.ceil(e.hp/hit),lost=turn.start-s.hp,last=!remaining;
+ if(!silent)fx('fight');
+ if(last){
+  line('击败'+e.name+'，'+(lost?'损血 '+lost:'未受伤'),lost?'bad':'good');
+  burst(turn.x,turn.y,'fight')
+ }
+ update();saveAuto();
+ const fighter=(icon,name,hp,initialHp,atk,def,previousHp)=>
+  '<div class="combatant">'+emblem(icon)+'<strong>'+name+'</strong>'+
+  '<div class="duelHp">生命 <b>'+hp+'</b> / '+initialHp+'</div>'+
+  '<div class="duelTrack"><i style="width:'+(hp/initialHp*100)+'%;--before:'+(previousHp/initialHp*100)+'%"></i></div>'+
+  '<div class="duelStats">攻 '+atk+'　防 '+def+'</div></div>';
+ const summary=last?(turn.code==='B'?'防御达到 10，挨了两次反击也没有掉血。':s.atk===10?
+   '你打了 4 次，石卫只还击 3 次。下一步去喝血瓶。':'比第一战少挨 1 次，每次少掉 2 血，一共省了 14 血。'):
+   turn.code==='B'?'守晶兽的攻击等于你的防御，反击伤害为 0。':s.atk===10?
+   '你先出手。敌人活着才会反击，击败它的那一轮不会掉血。':
+   '有了宝石，你每击能打 8 点。石卫每次反击也只扣 8 血。';
+ dialog('第 0 层 · 战斗演练',
+  '<div id="duel" data-round="'+turn.number+'" data-counter="'+(last?'none':retaliation?'hit':'block')+'"><div class="roundTitle" aria-live="polite"><strong>第 '+turn.number+' / '+total+' 回合</strong>'+
+  '<span>'+(last?'胜利 · ':'')+'累计损血 '+lost+'</span></div>'+
+  '<div class="versus">'+fighter('P','勇士',s.hp,turn.start,s.atk,s.def,s.hp+(last?0:retaliation))+'<span>VS</span>'+
+  fighter(turn.code,e.name,remaining,e.hp,e.atk,e.def,e.hp-(turn.number-1)*hit)+'</div>'+
+  '<div class="strikes"><div><b>勇士攻击</b><span>'+s.atk+' 攻 − '+e.def+' 防</span><strong>'+e.name+' −'+hit+'</strong></div>'+
+  '<div><b>'+e.name+(last?'倒下':'反击')+'</b><span>'+(last?'无法反击':e.atk+' 攻 − '+s.def+' 防')+'</span>'+
+  '<strong>'+(last?'—':retaliation?'勇士 −'+retaliation:'勇士无伤')+'</strong></div></div>'+
+  '<p class="roundTip">'+summary+'</p></div>'+
+  '<div class="choices">'+(last?'':'<button id="retreat">退回战前</button>')+
+  '<button id="nextRound" class="primary">'+(last?'继续前进':'下一回合')+'</button></div>');
+ if(!last)$('#retreat').onclick=retreat;
+ $('#nextRound').onclick=()=>{
+  if(last){modal.close();map.focus({preventScroll:true});return}
+  const result=step(s,turn.x,turn.y);
+  if(result.turn)showRound(result.turn)
+ }
+}
 function reset(){
+ if(s.f===-1){
+  confirmAction('重练第 0 层','<p>回到练习场入口，重新学习拾取、开门和战斗。正篇进度会保留。</p>','重新练习',beginPractice);
+  return
+ }
  if(s.f>=3&&checkpoint){
   dialog('重新开始','<p>可以保留教程的通关属性，从第四层入口重新规划，也可以从一楼重玩。手动存档会保留。</p>',
    [['取消'],['从一楼开始',()=>{restore({s:initial(),logs:freshLog()});history=[];checkpoint=null;update();saveAuto()}],
@@ -533,6 +675,7 @@ function dialog(title,body,buttons=[],wide=false){
  halt();
  hideHint();$('#toast').hidden=true;
  $('#dialogTitle').textContent=title;content.innerHTML=body;
+ $('#close').hidden=!!s.duel;
  paintIcons();
  modal.classList.toggle('wide',wide);
  if(buttons.length){
@@ -551,6 +694,7 @@ function confirmAction(title,body,label,proceed){
  dialog(title,body,[['取消'],[label,proceed,true]])
 }
 function floorGuide(f){
+  if(f===-1)return '<div class="guide">先打石卫，再拿红、蓝宝石。回来看损血和反击次数有什么变化。</div>';
   const remain=new Map();
   for(let y=0;y<13;y++)for(let x=0;x<13;x++){
     const k=tile(s,x,y,f);
@@ -568,7 +712,7 @@ const twoGains='两档临界都从当前攻击算起。比如石卫在你有 10 
 function book(f=s.f){
  const group=new Map();
  for(let y=0;y<13;y++)for(let x=0;x<13;x++){
-   const k=maps[f][y][x];if(!enemies[k])continue;
+   const k=Tower.rows(f)[y][x];if(!enemies[k])continue;
    if(!group.has(k))group.set(k,0);
    if(tile(s,x,y,f)!=='.')group.set(k,group.get(k)+1)
  }
@@ -586,7 +730,7 @@ function book(f=s.f){
    }
  }
  const tabs=labels.map((v,i)=>'<button data-level="'+i+'" title="'+v+'" class="'+(i===f?'primary':'')+'">'+(i+1)+'F</button>').join('');
- dialog('怪物图鉴','<div class="floortabs">'+tabs+'</div><h3 class="areaTitle">'+labels[f]+'<small>攻 '+s.atk+'　防 '+s.def+'</small></h3>'+
+ dialog('怪物图鉴',(f===-1?'':'<div class="floortabs">'+tabs+'</div>')+'<h3 class="areaTitle">'+floorTitle(f)+'<small>攻 '+s.atk+'　防 '+s.def+'</small></h3>'+
  floorGuide(f)+'<div class="enemies '+(f>=3?'detailed':'')+'"><small>怪物</small><small>生命</small><small>攻</small><small>防</small><small>损血</small><small>临界</small><small>反击</small>'+rows+'</div>'+
  ([...group.keys()].some(k=>enemies[k].first)?'<p><b class="red">先</b>　弓手在你出手前射一箭，已计入反击次数和损血。</p>':'')+
  '<p class="muted">'+twoGains+' 损血为 ∞ 时第一档是破防。蓝字是敌人的出手次数，每击有伤害时，加 1 防省下等量的血。</p>',
@@ -609,13 +753,15 @@ function saves(){
   };
   get.onclick=()=>confirmAction('读取存档','<p>返回存档 '+n+' 的进度？当前自动进度会被替换。</p>','读取',()=>{
     if(!resume(v))return notify('存档损坏');
-    update();saveAuto();notify(oldSix(v)?sixthNotice:oldChapter(v)?migratedNotice:'已读取存档 '+n);if(s.won)victory()
+    update();saveAuto();notify(oldSix(v)?sixthNotice:oldChapter(v)?migratedNotice:'已读取存档 '+n);if(s.duel)showRound(s.duel,true);else if(s.won)victory()
   });
   content.append(block)
  }
 }
 function help(){
- dialog('玩法说明','<p>击败三楼领主，继承余血和攻防进入沉钟铸城。同章楼梯可往返。进入四楼后可点「重新开始」重试本章。</p>'+
+ dialog('玩法说明','<div class="lessonLink"><b>第 0 层 · 启程练习场</b><button id="replayTutorial">'+(s.f===-1?'重新练习':'重温教学')+'</button></div>'+
+ '<p>沿亮框提示练习开门、拾取和逐回合战斗。练习结束会回到原进度。从一楼起，碰到怪物直接结算。</p>'+
+ '<p>击败三楼领主，继承余血和攻防进入沉钟铸城。同章楼梯可往返。进入四楼后可点「重新开始」重试本章。</p>'+
  '<div class="box"><p>'+emblem('K')+' '+emblem('i_b')+' '+emblem('i_r')+' 黄、蓝、红钥匙各开同色门。全塔 14 把黄、7 把蓝、3 把红，每扇普通门都有对应的钥匙。图鉴能查看本层剩余数量。</p>'+
  '<p>'+emblem('i_st')+' '+emblem('i_sf')+' '+emblem('i_sm')+' 四、五、七楼各有一枚钟印。集齐三枚，打开八楼紫色三印门，击败铸王。</p>'+
  '<p>'+emblem('i_a1')+' '+emblem('i_a2')+' '+emblem('i_a3')+' 小、中、大宝石分别 +1、+2、+3。红加攻，蓝加防。</p>'+
@@ -628,7 +774,8 @@ function help(){
  '<p>通常你先手。标有「先」的弓手额外射一箭。敌人每次攻击有伤害时，加 1 防能省下与反击次数相同的血。图鉴可查每种怪物的特点和经验。</p>'+
  '<p>轻按方向走一格，按住连走，松开即停。关闭连走后每按一次走一格。点地图可自动寻路，途中可以改道。轻点怪物或门直接结算。手机长按怪物、电脑悬停可看放大图和两档反击预报。</p>'+
  '<p><b class="accent">通关评分</b>　登顶得 5000 分，每点余血加 30 分，每点经验加 20 分。步数、时间和撤销不扣分。6000 分为 A，7500 分为 S，9000 分为 SS，10000 分为 SSS，低于 6000 分为 B。</p>'+
- '<p class="muted">方向键或 WASD 移动，Esc 停止，G 连走，Z 撤销，B 图鉴，V 战损，P 存档。顶部音符切换背景音乐（N），喇叭切换音效（M）。</p>',[['继续探索',null,true]],true)
+ '<p class="muted">方向键或 WASD 移动，Esc 停止，G 连走，Z 撤销，B 图鉴，V 战损，P 存档。顶部音符切换背景音乐（N），喇叭切换音效（M）。</p>',[['继续探索',null,true]],true);
+ $('#replayTutorial').onclick=()=>{modal.close();beginPractice()}
 }
 // 按真实行动顺序复盘。只需回放发生过的事件，存档无需保留第二份战斗日志。
 function battleReport(){
@@ -669,7 +816,9 @@ function victory(){
   [['查看地图'],['再来一局',reset,true]],true)
 }
 $('#close').onclick=()=>modal.close();
-modal.addEventListener('click',ev=>{if(ev.target===modal){let r=modal.getBoundingClientRect();if(ev.clientX<r.left||ev.clientX>r.right||ev.clientY<r.top||ev.clientY>r.bottom)modal.close()}});
+modal.addEventListener('cancel',ev=>{if(s.duel){ev.preventDefault();retreat()}});
+modal.addEventListener('keydown',ev=>{if(ev.repeat&&s.duel)ev.preventDefault()});
+modal.addEventListener('click',ev=>{if(ev.target===modal&&!s.duel){let r=modal.getBoundingClientRect();if(ev.clientX<r.left||ev.clientX>r.right||ev.clientY<r.top||ev.clientY>r.bottom)modal.close()}});
 const commands={book,saves,undo,reset,help,glide:()=>toggle('glide'),showLoss:()=>toggle('badges'),sound:()=>toggle('audio'),music:()=>toggle('music')};
 for(let [id,fun] of Object.entries(commands))$('#'+id).onclick=()=>{
  if(!['sound','music','showLoss'].includes(id)){halt();fx('ui')}
@@ -697,9 +846,15 @@ for(let b of all('.pad button')){
  b.addEventListener('contextmenu',e=>e.preventDefault());
  b.addEventListener('click',e=>{if(!e.detail){direction(b.dataset.dir,'virtual');release('virtual')}});
 }
+if(!loaded)facing='right';
+if(location.hash==='#0F'){
+ if(loaded&&s.f!==-1)beginPractice();
+ try{window.history.replaceState(null,'',location.pathname+location.search)}catch{}
+}
 paintIcons();update();
 Promise.all(images.map(im=>im.decode())).then(()=>{
  requestAnimationFrame(draw);if(s.won)victory();
+ if(s.duel)showRound(s.duel,true);
  if(!old||loaded)saveAuto();
  if(loaded&&old.s.f===2&&old.s.won)notify('已继承三楼通关进度，欢迎来到沉钟铸城',2600)
  if(loaded&&oldSix(old))notify(sixthNotice,3800)

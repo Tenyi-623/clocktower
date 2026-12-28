@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#111329">
 <title>回身取剑 · 八层魔塔</title>
 <link rel="icon" href="assets/bell.png?v=6">
-<link rel="stylesheet" href="style.css?v=7">
+<link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
 <audio id="bgm" loop preload="none"></audio>
@@ -35,6 +35,7 @@
 <div class="layout">
   <section class="panel floor" aria-label="楼层">
     <strong id="floorNo">1F</strong><span class="divline"></span><h2 id="floorName">钟楼门厅</h2>
+    <button id="skipTutorial" hidden>跳过教学</button>
     <span class="diamonds" aria-label="共八层"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
     <span class="steps small"><svg><use href="#foot"/></svg><b data-steps>0</b> 步</span>
   </section>
@@ -43,6 +44,11 @@
     <div class="tiles">
       <canvas width="832" height="832" id="map" tabindex="0" aria-label="13 乘 13 魔塔地图，点按目标或用方向键移动"></canvas>
       <div id="badges"></div>
+      <aside id="lesson" aria-live="polite" hidden>
+        <span id="lessonArt"></span>
+        <h3 id="lessonTitle"></h3><strong id="lessonCount"></strong>
+        <p id="lessonText"></p>
+      </aside>
       <div id="tip" hidden></div>
     </div>
     <i class="corner"></i><i class="corner"></i><i class="corner"></i><i class="corner"></i>
@@ -92,7 +98,7 @@
 <footer><span><svg><use href="#cursor"/></svg>点击地图寻路</span><span><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> 移动</span><span><kbd>Z</kbd> 撤销</span><span class="legend"><b>+攻/+攻</b> 两档临界 <b class="counter">×次</b> 反击 <b class="loss">数值</b> 损血</span></footer>
 </main>
 <dialog id="modal" aria-labelledby="dialogTitle"><div class="dhead"><h2 id="dialogTitle"></h2><button id="close" aria-label="关闭">×</button></div><div id="content"></div></dialog>
-<script src="engine.js?v=6"></script>
-<script src="game.js?v=7"></script>
+<script src="engine.js?v=8"></script>
+<script src="game.js?v=8"></script>
 </body>
 </html>

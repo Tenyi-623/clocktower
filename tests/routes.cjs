@@ -17,6 +17,61 @@ const go = (s, name) => t.step(s, ...coord(name));
 const via = (s, name) => t.path(s, ...coord(name));
 const routes = require('./clicks.json');
 
+// 练习场永远是一条单线。每一回合均可读档，最后一步回到干净的一楼。
+{
+  const game=t.practice(), map=t.rows(-1), cells=[];
+  map.forEach((row,y)=>row.forEach((k,x)=>{
+    if(k==='#')return;
+    const degree=[[0,1],[1,0],[-1,0],[0,-1]]
+      .filter(([dx,dy])=>map[y+dy][x+dx]!=='#').length;
+    assert.equal(degree,k==='P'||k==='U'?1:2);
+    cells.push([x,y]);
+  }));
+  assert.equal(cells.length,36);
+  assert.equal(t.path(game,6,10),null,'key must be collected before the door');
+  const rounds=[],trail=[game.y*13+game.x];
+  let entering;
+  for(const {x,y,code} of t.lesson){
+    assert.equal(t.tile(game,x,y),code);
+    const route=t.path(game,x,y);
+    assert.ok(route?.length);
+    for(const p of route){
+      trail.push(p.y*13+p.x);
+      const start=structuredClone(game), k=t.tile(game,p.x,p.y);
+      if(k==='U')entering=start;
+      let n=0;
+      do{
+        const ev=t.step(game,p.x,p.y);
+        assert.ok(ev.ok);
+        assert.ok(t.valid(game));
+        assert.deepEqual(t.migrate(JSON.parse(JSON.stringify(game))),game);
+        if(ev.turn){
+          assert.equal(ev.turn.number,++n);
+          assert.equal(ev.turn.enemyHp,Math.max(0,t.enemies[k].hp-n*(game.atk-t.enemies[k].def)));
+          if(game.duel){
+            assert.deepEqual([game.x,game.y,game.steps],[start.x,start.y,start.steps]);
+            assert.equal(t.tile(game,p.x,p.y),k);
+            assert.equal(t.valid({...game,hp:game.hp+1}),false);
+            assert.equal(t.valid({...game,duel:{...game.duel,enemyHp:1}}),false);
+            assert.equal(t.step(game,game.x,game.y).ok,false);
+          }else{
+            assert.equal(ev.loss,0);
+            assert.equal(start.hp-game.hp,t.damage(start,k));
+            assert.equal(n,t.counters(start,k)+1);
+            rounds.push([n,start.hp-game.hp]);
+          }
+        }
+      }while(game.duel);
+    }
+  }
+  assert.equal(new Set(trail).size,36);
+  assert.deepEqual(rounds,[[4,30],[3,16],[3,0]]);
+  assert.deepEqual([entering.steps,entering.hp,entering.atk,entering.def],[34,244,17,10]);
+  assert.deepEqual(game,t.initial());
+  assert.equal(t.valid({...game,duel:{}}),false);
+  console.log('PASS: 0F single corridor, 10 individual rounds, saves, clean 1F entry.');
+}
+
 assert.equal(t.maps.length, 8);
 assert.equal(t.floors.length, 8);
 assert.equal(t.initial().version,5);

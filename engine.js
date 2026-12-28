@@ -54,6 +54,21 @@
     ...chapter.maps
   ];
 
+  // 练习层使用独立的负楼层编号，保留正篇八层的格子编号和存档。
+  const lesson = [
+    [3,10,'K'], [6,10,'D'], [9,10,'T'], [11,8,'p'],
+    [9,7,'r'], [6,7,'b'], [3,7,'T'], [1,5,'H'],
+    [4,4,'i_S5'], [7,4,'B'], [10,4,'U']
+  ].map(([x,y,code])=>({x,y,code}));
+  const practiceMap = Array.from({length:13},()=>Array(13).fill('#'));
+  for (const y of [4,7,10]) practiceMap[y].fill('.',1,y===4?11:12);
+  for (const y of [5,6]) practiceMap[y][1]='.';
+  for (const y of [8,9]) practiceMap[y][11]='.';
+  practiceMap[10][1]='P';
+  for (const {x,y,code} of lesson) practiceMap[y][x]=code;
+  function rows(f) { return f === -1 ? practiceMap : maps[f]; }
+  function practice() { return {...initial(),f:-1,x:1,y:10}; }
+
   const enemies = {
     T: { name: '石卫', hp: 24, atk: 15, def: 4, xp: 0, trait: '', first: false },
     B: { name: '守晶兽', hp: 36, atk: 10, def: 5, xp: 0, trait: '', first: false },
@@ -136,7 +151,7 @@
   }
 
   function tile(s, x, y, f = s.f) {
-    const code = maps[f]?.[y]?.[x] || '#';
+    const code = rows(f)?.[y]?.[x] || '#';
     if (code === '#') return '#';
     return code === 'P' || s.cleared.includes(id(f, x, y)) ? '.' : code;
   }
@@ -221,10 +236,16 @@
     const code = tile(s, x, y);
     const deny = message => ({ ok: false, kind: 'blocked', code, loss: 0, message });
     if (s.won) return deny('已击败失声的铸王');
+    if (s.duel && (x !== s.duel.x || y !== s.duel.y)) return deny('请先结束当前战斗');
     if (!Number.isInteger(x) || !Number.isInteger(y) ||
         Math.abs(x - s.x) + Math.abs(y - s.y) !== 1) return deny('请移动到相邻格');
     if (code === '#') return deny('石墙挡住了去路');
     const here = id(s.f, x, y);
+    if (s.f === -1 && code === 'U') {
+      Object.assign(s,initial());
+      return {ok:true,kind:'graduate',code,loss:0,message:'练习完成，进入钟楼门厅'};
+    }
+    if (s.f === -1 && enemies[code]) return practiceRound(s,x,y,code);
     let kind = 'move', message = '', loss = 0, xp = 0, levels = 0;
     if (enemies[code]) {
       loss = damage(s, code);
@@ -288,6 +309,54 @@
     return { ok: true, kind, code, loss, xp, levels, message };
   }
 
+  // 每次只结算勇士一击和可能发生的一次反击。击杀前勇士留在相邻格。
+  function practiceRound(s,x,y,code) {
+    const e=enemies[code], hit=s.atk-e.def;
+    if(!s.duel && damage(s,code)>=s.hp) {
+      return {ok:false,code,kind:'blocked',loss:0,message:'当前无法获胜'};
+    }
+    const prev=s.duel;
+    const enemyHp=Math.max(0,(prev?.enemyHp??e.hp)-hit);
+    const counter=Math.max(0,e.atk-s.def);
+    const turn={x,y,code,number:(prev?.number??0)+1,start:prev?.start??s.hp,enemyHp};
+    const loss=enemyHp ? counter : 0;
+    s.hp-=loss;
+    if(enemyHp){
+      s.duel=turn;
+    }else{
+      delete s.duel;
+      s.cleared.push(id(-1,x,y));
+      s.x=x;s.y=y;s.steps++;
+    }
+    return {ok:true,code,kind:enemyHp?'round':'fight',turn,loss,
+      message:'击败'+names[code]+'，'+(turn.start===s.hp?'未受伤':'生命 −'+(turn.start-s.hp))};
+  }
+
+  // 仅接受单线走廊中按顺序走出的事件和回合，不能靠读档跳过反击或重复领取。
+  function validPractice(s) {
+    const sim=practice();
+    const count=s.cleared.length;
+    if(count>=lesson.length)return false;
+    for(let i=0;i<count+(s.duel?1:0);i++){
+      const {x,y,code}=lesson[i];
+      const route=path(sim,x,y);
+      if(!route?.length)return false;
+      for(const p of route)if(!step(sim,p.x,p.y).ok)return false;
+      if(i===count){
+        if(!sim.duel || !Number.isInteger(s.duel.number))return false;
+        while(sim.duel && sim.duel.number<s.duel.number)step(sim,x,y);
+        if(!sim.duel || !Object.keys(sim.duel).every(k=>sim.duel[k]===s.duel[k]))return false;
+      }else{
+        while(sim.duel)step(sim,x,y);
+        if(sim.cleared[i]!==s.cleared[i] || code==='U')return false;
+      }
+    }
+    if(!Object.keys(practice()).every(k=>['x','y','steps','cleared'].includes(k)||s[k]===sim[k]))return false;
+    if(s.duel && (sim.x!==s.x||sim.y!==s.y))return false;
+    const extra=path(sim,s.x,s.y);
+    return !!extra && sim.steps+extra.length<=s.steps;
+  }
+
   // 存档只记录事件顺序。两次事件之间，只有空地、已结算格和楼梯可供通行。
   const neighbours = grid.map((code, key) => {
     if (code === '#') return [];
@@ -299,6 +368,8 @@
     if (!s || !Array.isArray(s.cleared) || s.cleared.length > grid.length) return false;
     if (s.version !== 5 || own(s, 'fire') || own(s, 'ice') || own(s, 'silver')) return false;
     if (![s.f, s.x, s.y, s.steps].every(Number.isSafeInteger) || s.steps < s.cleared.length) return false;
+    if (s.f===-1) return tile(s,s.x,s.y)==='.' && validPractice(s);
+    if (s.f<0 || s.f>=maps.length || own(s,'duel')) return false;
     if (!['.', 'U', 'V'].includes(tile(s, s.x, s.y))) return false;
     const check = initial(), open = free.slice();
     const queue = new Uint16Array(grid.length), dist = new Int16Array(grid.length);
@@ -421,7 +492,7 @@
 
   globalThis.Tower = {
     maps, floors, enemies, names, thresholds, potionHeal: items.p[2], initial, tile, item, enemy,
-    damage, critical, criticals, counters, score, path, step, valid, migrate
+    damage, critical, criticals, counters, score, path, step, valid, migrate, lesson, practice, rows
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.Tower;
 })();
