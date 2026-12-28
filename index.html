@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#111329">
 <title>回身取剑 · 八层魔塔</title>
 <link rel="icon" href="assets/bell.png?v=6">
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
 <audio id="bgm" loop preload="none"></audio>
@@ -17,7 +17,6 @@
 <symbol id="helpIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 5 2.25L12 13v1M12 16.5v1.5"/></symbol>
 <symbol id="eye" viewBox="0 0 24 24"><path d="M1 12Q12 -4 23 12Q12 28 1 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
 <symbol id="foot" viewBox="0 0 24 24"><path d="M4 14C-1 4 8 0 10 8l-1 6zm1 2h4v3H5zm10 2c-2-9 2-14 5-11s3 7 0 11zm0 2h4v3h-4z" stroke="none" fill="currentColor"/></symbol>
-<symbol id="scroll" viewBox="0 0 24 24"><path d="M6 3H20V17A4 4 0 0 1 16 21H6M6 3A3 3 0 0 0 3 6V8H7M7 3V16M3 16H13C13 20 15 21 16 21H6Q3 21 3 16ZM10 7H17M10 11H16"/></symbol>
 <symbol id="move" viewBox="0 0 24 24"><path d="M5 15L12 8L19 15" stroke-width="3"/></symbol>
 <symbol id="cursor" viewBox="0 0 24 24"><path d="M4 2L8 20L12 15L17 21L20 18L15 13L21 10Z"/></symbol>
 </defs></svg>
@@ -83,16 +82,12 @@
     </div>
   </section>
   <section class="actions" aria-label="游戏操作">
-    <button id="book" title="怪物图鉴 (B)"><i data-s="book"></i>怪物图鉴</button>
-    <button id="saves" title="存档管理 (P)"><i data-s="disk"></i>存档管理</button>
+    <button id="book" title="怪物图鉴 (B)" aria-label="怪物图鉴" data-short="图鉴"><i data-s="book"></i><span>怪物图鉴</span></button>
+    <button id="saves" title="存档管理 (P)" aria-label="存档管理" data-short="存档"><i data-s="disk"></i><span>存档管理</span></button>
     <button id="undo" title="撤销上一次操作 (Z)"><i data-s="undo"></i>撤销</button>
-    <button id="reset" title="重新开始"><i data-s="reset"></i>重新开始</button>
+    <button id="reset" title="重新开始" aria-label="重新开始" data-short="重开"><i data-s="reset"></i><span>重新开始</span></button>
   </section>
-  <section class="panel journal">
-    <div class="logtitle"><svg><use href="#scroll"/></svg><h3>冒险日志</h3><b></b><span id="guardCost" hidden></span></div>
-    <ol id="log" aria-live="polite"></ol>
-  </section>
-  <div class="pad" aria-label="移动">
+  <div class="pad" role="group" aria-label="移动方向">
     <button data-dir="up" aria-label="向上"><svg><use href="#move"/></svg></button>
     <button data-dir="left" aria-label="向左"><svg><use href="#move"/></svg></button>
     <button data-dir="down" aria-label="向下"><svg><use href="#move"/></svg></button>
@@ -102,7 +97,7 @@
 <footer><span><svg><use href="#cursor"/></svg>点击地图寻路</span><span><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> 移动</span><span><kbd>Z</kbd> 撤销</span><span class="legend"><b>+攻/+攻</b> 两档临界 <b class="counter">×次</b> 反击 <b class="loss">数值</b> 损血</span></footer>
 </main>
 <dialog id="modal" aria-labelledby="dialogTitle"><div class="dhead"><h2 id="dialogTitle"></h2><button id="close" aria-label="关闭">×</button></div><div id="content"></div></dialog>
-<script src="engine.js?v=9"></script>
-<script src="game.js?v=9"></script>
+<script src="engine.js?v=10"></script>
+<script src="game.js?v=10"></script>
 </body>
 </html>

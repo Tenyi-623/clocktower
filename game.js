@@ -49,7 +49,6 @@ const lessons=[
  ['踏上楼梯','进入一楼后恢复初始属性，练习道具留在这里。']
 ];
 let nextGoal=null,goalTrail=[],returnTo=null;
-const practiceLog=()=>[{text:'沿着亮框走，拿到黄钥匙。',type:'good'},{text:'练习层只有一条路。'}];
 const dirs={up:[0,-1],left:[-1,0],down:[0,1],right:[1,0]};
 const motionPreference=matchMedia('(prefers-reduced-motion: reduce)');
 let reduced=motionPreference.matches;
@@ -84,17 +83,15 @@ function notify(msg,ms=1900){
   let el=$('#toast');el.textContent=msg;el.hidden=false;
   clearTimeout(toastId);toastId=setTimeout(()=>el.hidden=true,ms)
 }
-const freshLog=()=>[{text:'拾取前方的黄钥匙。',type:'good'},{text:'击败三楼领主，进入沉钟铸城。'}];
-const chapterLog=()=>[{text:'正前方血瓶 +80，剑盾都能拿。',type:'good'},{text:'打赢 4 场，先升到 2 级。'},{text:'红旗标出守关怪，图鉴可查。'}];
-let s=Tower.practice(),logs=practiceLog(),history=[],active=false,hover=null,trail=[],motion=null,particles=[],lastDraw=0;
+let s=Tower.practice(),history=[],active=false,hover=null,trail=[],motion=null,particles=[],lastDraw=0;
 // 旧版 loss 只控制单行损血。新版双行角标默认显示，保留旧存档和音效偏好。
 const prefs=fetchData('options');
 let options={audio:prefs?.audio!==false,music:prefs?.music??(prefs?.audio!==false),badges:prefs?.badges!==false,glide:prefs?.glide!==false,
   rounds:prefs?.rounds===true,zoom:prefs?.zoom===true};
 let checkpoint=null;
-const snap=()=>({s:copy(s),logs:copy(logs),facing});
+const snap=()=>({s:copy(s),facing});
 function restore(value){
-  s=copy(value.s);logs=Array.isArray(value.logs)?copy(value.logs).slice(0,3):[];
+  s=copy(value.s);
   facing=directions.includes(value.facing)?value.facing:'down';
   $('#bgm').volume=s.won ? .10 : .26;
   motion=null;trail=[];particles=[];hideHint();$('#toast').hidden=true;$('#rise').hidden=true;focusAt=null;
@@ -108,7 +105,7 @@ function upgrade(v){
   const oldMap=oldChapter(v);
   const state=(oldMap&&v.checkpoint?.s?.f===3?migrate(v.checkpoint.s):null)??migrate(v.s);
   if(!state)return null;
-  return {s:state,facing:v.facing,logs:oldSix(v)?[{text:'王室剑盾和两扇红门，先走哪边？',type:'good'},{text:'排水井可取两把蓝钥匙。'}]:oldMap||v.s.f===2&&v.s.won?chapterLog():v.s.level===undefined?freshLog():v.logs}
+  return {s:state,facing:v.facing}
 }
 function resume(v){
   const migrated=upgrade(v);
@@ -123,7 +120,6 @@ const old=fetchData('current');
 const loaded=resume(old);
 function payload(){return {...snap(),history,checkpoint,...(returnTo?{returnTo}:{})}}
 function saveAuto(){write('current',payload())}
-function line(text,type=''){logs=[{text,type},...logs].slice(0,3)}
 function forecast(k,hero=s){
   const lost=damage(hero,k),gains=Tower.criticals(hero,k),hits=counters(hero,k);
   const loss=Number.isFinite(lost)?String(lost):'∞';
@@ -218,17 +214,15 @@ function updateBadges(){
 }
 const gateCells=maps.map((rows,f)=>rows.flatMap((row,y)=>Array.from(row,(k,x)=>({x,y,k})))
   .filter(p=>isGuard(p.k,f)||p.k==='m_q').sort((a,b)=>a.x-b.x));
-function guardCost(){
-  const tag=$('#guardCost'),guards=gateCells[s.f]||[];
-  tag.hidden=!guards.length;
-  if(!guards.length)return;
-  const clear=guards.some(({x,y})=>tile(s,x,y)==='.');
-  tag.classList.toggle('passed',clear);
-  tag.title=strategy[s.f];
-  tag.textContent=clear?'已过关':guards.map(({k},i)=>{
-    const n=damage(s,k),label=guards.length>1?(i?'右':'左'):(s.f===7?'铸王':'守关');
+function guardCost(f){
+  const guards=gateCells[f]||[];
+  if(!guards.length)return '';
+  const clear=guards.some(({x,y})=>tile(s,x,y,f)==='.');
+  const cost=clear?'已过关':guards.map(({k},i)=>{
+    const n=damage(s,k),label=guards.length>1?(i?'右井':'左井'):(f===7?'铸王':'守关');
     return label+' '+(Number.isFinite(n)?'−'+n:'未破防')
-  }).join('  ')
+  }).join('　');
+  return '<div id="guardCost" class="'+(clear?'passed':'')+'">'+cost+'</div>'
 }
 function markedMonster(k,hero){
  const p=forecast(k,hero);
@@ -274,7 +268,6 @@ function updateLesson(){
 function update(){
   updateLesson();
   updateBadges();
-  guardCost();
   $('#floorNo').textContent=(s.f+1)+'F';$('#floorName').textContent=floorTitle(s.f);
   all('.diamonds i').forEach((el,i)=>el.classList.toggle('lit',i<=s.f));
   $('#world').classList.toggle('second',s.f>=3);
@@ -287,7 +280,6 @@ function update(){
   $('.growth').setAttribute('aria-label',s.level+' 级，'+$('.growth').title);
   $('#bar').style.width=Math.min(100,s.hp/(s.f>=3?3.2:2.6))+'%';
   all('[data-steps]').forEach(el=>el.textContent=s.steps);
-  $('#log').replaceChildren(...logs.map(o=>{let item=document.createElement('li');item.textContent=o.text;item.className=o.type;return item}));
   $('#undo').disabled=!history.length;
   $('#glide').setAttribute('aria-pressed',String(options.glide));
   $('#showLoss').setAttribute('aria-pressed',String(options.badges));
@@ -575,34 +567,33 @@ map.addEventListener('click',ev=>{
 let walkTimer=0,downToken=null;
 function halt(){
  clearTimeout(walkTimer);
+ if(typeof downToken==='number')$('.pad .pressed')?.classList.remove('pressed');
  downToken=null;
  if(active)saveAuto();
  active=false;motion=null;trail=[];
 }
 function rise(previous){
  const banner=$('#rise'),text='升至 Lv.'+s.level+'　攻 +'+(s.atk-previous.atk)+'　防 +'+(s.def-previous.def);
- banner.textContent=text;banner.hidden=false;line(text,'levelup');
+ banner.textContent=text;banner.hidden=false;
  clearTimeout(riseId);riseId=setTimeout(()=>banner.hidden=true,1650);
  if(!reduced){
   banner.animate([{opacity:0,top:'5%'},{opacity:1,top:'2%',offset:.1},{top:'2%',opacity:1,offset:.8},{opacity:0,top:'1%'}],{duration:1650});
   for(const n of ['atk','def','level'])$('#'+n).animate([{color:'#fff7c1',textShadow:'0 0 14px #ffc74c',transform:'scale(1.3)'},{}],{duration:620})
  }
 }
-// 快速战斗和逐回合的最后一击共用日志、升级和章节检查点。
+// 快速战斗和逐回合的最后一击共用升级和章节检查点。
 function reportAction(result,previous){
  const changed=result.kind==='stairs'||result.kind==='chapter';
  if(changed){particles=[];if(!reduced)map.animate([{opacity:.52},{opacity:1}],{duration:180})}
  if(result.kind==='chapter'){
-   logs=chapterLog();checkpoint=snap();
+   checkpoint=snap();
    notify('沉钟铸城 · 击败红旗守卫，收集三枚钟印',2200)
  }else if(result.xp){
-   line(names[result.code]+(result.loss?'  −'+result.loss+' 血':'  无伤')+' · 经验 +'+result.xp,result.loss?'bad':'good');
    if(isGuard(result.code)&&!result.levels)notify('击败'+names[result.code]+' · 剩余 '+s.hp+' 血',1100);
    if(result.levels)rise(previous)
  }else if(changed){
-   line('进入'+labels[s.f]);
    if(!gateCells[s.f].some(({x,y})=>tile(s,x,y)==='.'))notify(strategy[s.f],2600)
- }else line(result.message,result.loss?'bad':result.kind==='item'?'good':'');
+ }
  if(changed)$('#rise').hidden=true;
  burst(s.x,s.y,result.levels?'rise':result.kind)
 }
@@ -706,7 +697,7 @@ function undo(){
 function beginPractice(){
  halt();
  if(s.f!==-1)returnTo=payload();
- restore({s:Tower.practice(),logs:practiceLog(),facing:'right'});
+ restore({s:Tower.practice(),facing:'right'});
  history=[];checkpoint=null;update();saveAuto();
 }
 function leavePractice(){
@@ -714,7 +705,7 @@ function leavePractice(){
  const back=returnTo;
  returnTo=null;
  if(!back||!resume(back)){
-   restore({s:initial(),logs:freshLog(),facing:'up'});history=[];checkpoint=null
+   restore({s:initial(),facing:'up'});history=[];checkpoint=null
  }
  update();saveAuto();fx('stairs');
  if(s.duel)showRound(s.duel,true);
@@ -795,12 +786,12 @@ function reset(){
  }
  if(s.f>=3&&checkpoint){
   dialog('重新开始','<p>可以保留教程的通关属性，从第四层入口重新规划，也可以从一楼重玩。手动存档会保留。</p>',
-   [['取消'],['从一楼开始',()=>{restore({s:initial(),logs:freshLog()});history=[];checkpoint=null;update();saveAuto()}],
+   [['取消'],['从一楼开始',()=>{restore({s:initial()});history=[];checkpoint=null;update();saveAuto()}],
    ['重试第四层',()=>{restore(checkpoint);history=[];update();saveAuto()},true]],true);
   return
  }
  confirmAction('重新开始','<p>从一楼入口重新出发？当前自动进度会被替换，手动存档仍然保留。</p>','重新开始',()=>{
- restore({s:initial(),logs:freshLog()});history=[];checkpoint=null;update();saveAuto()
+ restore({s:initial()});history=[];checkpoint=null;update();saveAuto()
  })
 }
 function dialog(title,body,buttons=[],wide=false){
@@ -838,7 +829,7 @@ function floorGuide(f){
     return '<span title="'+label+'钥匙 '+left+'，'+label+'门 '+count(doorCode)+'">'+emblem(keyCode)+left+' / '+count(doorCode)+'</span>'
   }).join('');
   const hint=f===5?'<div class="forkGuide"><span>'+emblem('i_S10')+' 西北水银井 · 攻 +3</span><span>'+emblem('i_H10')+' 东侧断流槽 · 防 +2</span></div>排水井有两把蓝钥匙。七楼矿印旁还有红钥匙。':'';
-  return '<div class="guide">'+strategy[f]+hint+(f===2?'':'<div class="roomKeys">本层余钥 / 余门 '+stats+'</div>')+'</div>'
+  return '<div class="guide">'+strategy[f]+hint+guardCost(f)+(f===2?'':'<div class="roomKeys">本层余钥 / 余门 '+stats+'</div>')+'</div>'
 }
 const twoGains='两档临界都从当前攻击算起。比如石卫在你有 10 攻时显示 +2/+6，加 2 攻打 3 轮，加 6 攻打 2 轮。若加 1 攻就能跳过多轮，第二个数接着算下一档。';
 function book(f=s.f){
@@ -906,7 +897,7 @@ function help(){
  '<p><b class="green">四楼起，除铸王外每只怪给 1 经验。</b>先扣血再升级，每级攻防各 +2。累计经验达到 '+Tower.thresholds.slice(1).join('、')+' 时依次升至 2～'+Tower.thresholds.length+' 级。首次升级另补齐教程继承值距 15 攻、12 防的差额，保留本章所有加成。</p>'+
  '<p>数字牌的小三角指向对应怪物。白字是攻击临界，<b class="counter">蓝字是反击次数</b>，右下角是预计损血，红字表示打不过。'+twoGains+' 只剩一档就显示一个数，一击击败时留空。损血为 ∞ 时第一档是破防。</p>'+
  '<p>通常你先手。标有「先」的弓手额外射一箭。敌人每次攻击有伤害时，加 1 防能省下与反击次数相同的血。图鉴可查每种怪物的特点和经验。</p>'+
- '<p>轻按方向走一格，按住连走，松开即停。点地图自动寻路，途中可以改道。手机点「放大」后可拖动地图查看，移动时视角跟随勇士。长按怪物或用鼠标悬停可看两档反击预报。</p>'+
+ '<p>轻按方向走一格，按住连走，松开即停。手机可沿十字键滑动转向，滑到中心或滑出按键就停。点地图自动寻路，途中可以改道。点「放大」后可拖动地图查看，移动时视角跟随勇士。长按怪物或用鼠标悬停可看两档反击预报。</p>'+
  '<p><b class="accent">通关评分</b>　登顶得 5000 分，每点余血加 30 分，每点经验加 20 分。步数、时间和撤销不扣分。6000 分为 A，7500 分为 S，9000 分为 SS，10000 分为 SSS，低于 6000 分为 B。</p>'+
  '<p class="muted">方向键或 WASD 移动，Esc 停止，G 连走，R 逐回合，Z 撤销，B 图鉴，V 战损，P 存档。顶部音符切换背景音乐（N），喇叭切换音效（M）。</p>',[['继续探索',null,true]],true);
  $('#reviewGem').onclick=()=>compareGem(true);
@@ -974,14 +965,34 @@ window.addEventListener('keyup',e=>release(e.code||e.key.toLowerCase()),true);
 for(const event of ['pointerup','pointercancel','lostpointercapture']){
  window.addEventListener(event,e=>release(e.pointerId),true);
 }
-for(let b of all('.pad button')){
- b.addEventListener('pointerdown',e=>{
-  if(e.button!==0)return;
-  e.preventDefault();b.setPointerCapture(e.pointerId);direction(b.dataset.dir,e.pointerId)
- });
- b.addEventListener('contextmenu',e=>e.preventDefault());
- b.addEventListener('click',e=>{if(!e.detail){direction(b.dataset.dir,'virtual');release('virtual')}});
+// 由整块十字键捕获手指，滑动换向无需先抬手，滑到其他控件也不会点到它们。
+const pad=$('.pad');
+let padPointer=null;
+function steerPad(e){
+ const b=document.elementFromPoint(e.clientX,e.clientY)?.closest('.pad button');
+ if(!b){release(e.pointerId);return}
+ if(b.classList.contains('pressed'))return;
+ direction(b.dataset.dir,e.pointerId);
+ if(downToken===e.pointerId)b.classList.add('pressed')
 }
+pad.addEventListener('pointerdown',e=>{
+ if(e.button!==0||!e.isPrimary||modal.open)return;
+ e.preventDefault();
+ padPointer=e.pointerId;
+ pad.setPointerCapture(padPointer);
+ steerPad(e)
+});
+pad.addEventListener('pointermove',e=>{
+ if(e.pointerId===padPointer&&pad.hasPointerCapture(e.pointerId))steerPad(e)
+});
+pad.addEventListener('lostpointercapture',e=>{
+ if(e.pointerId===padPointer)padPointer=null
+});
+pad.addEventListener('contextmenu',e=>e.preventDefault());
+pad.addEventListener('click',e=>{
+ const b=e.target.closest('button');
+ if(b&&!e.detail){direction(b.dataset.dir,'virtual');release('virtual')}
+});
 if(!loaded)facing='right';
 if(location.hash==='#0F'){
  if(loaded&&s.f!==-1)beginPractice();
