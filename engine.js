@@ -232,11 +232,24 @@
     Object.assign(s, locate(nextChapter));
   }
 
-  function step(s, x, y) {
+  // 逐回合时，先攻怪每轮都先出手。普通怪只有存活时才反击。
+  // 击杀前勇士留在相邻格，击杀后由 step 统一结算经验、移动和过关。
+  function fightRound(s, x, y, code) {
+    const e = enemies[code], prev = s.duel;
+    const number = (prev?.number ?? 0) + 1;
+    const enemyHp = Math.max(0, e.hp - number * (s.atk - e.def));
+    const turn = {x, y, code, number, start:prev?.start ?? s.hp, enemyHp};
+    if (e.first || enemyHp > 0) s.hp -= Math.max(0, e.atk - s.def);
+    if (enemyHp > 0) s.duel = turn;
+    else delete s.duel;
+    return turn;
+  }
+
+  function step(s, x, y, rounds = false) {
     const code = tile(s, x, y);
     const deny = message => ({ ok: false, kind: 'blocked', code, loss: 0, message });
     if (s.won) return deny('已击败失声的铸王');
-    if (s.duel && (x !== s.duel.x || y !== s.duel.y)) return deny('请先结束当前战斗');
+    if (s.duel && (x !== s.duel.x || y !== s.duel.y || code !== s.duel.code)) return deny('请先结束当前战斗');
     if (!Number.isInteger(x) || !Number.isInteger(y) ||
         Math.abs(x - s.x) + Math.abs(y - s.y) !== 1) return deny('请移动到相邻格');
     if (code === '#') return deny('石墙挡住了去路');
@@ -245,13 +258,23 @@
       Object.assign(s,initial());
       return {ok:true,kind:'graduate',code,loss:0,message:'练习完成，进入钟楼门厅'};
     }
-    if (s.f === -1 && enemies[code]) return practiceRound(s,x,y,code);
-    let kind = 'move', message = '', loss = 0, xp = 0, levels = 0;
+    let kind = 'move', message = '', loss = 0, xp = 0, levels = 0, turn;
     if (enemies[code]) {
       loss = damage(s, code);
+      const start = s.duel?.start ?? s.hp;
+      if (s.f === -1 && loss >= start) return deny('当前无法获胜');
       if (!Number.isFinite(loss)) return deny('攻击不足，无法破防');
-      if (loss >= s.hp) return deny('生命不足，无法获胜');
-      s.hp -= loss;
+      if (loss >= start) return deny('生命不足，无法获胜');
+      if (s.f === -1 || rounds || s.duel) {
+        const hp = s.hp;
+        turn = fightRound(s, x, y, code);
+        if (s.duel) {
+          return {ok:true, kind:'round', code, loss:hp-s.hp, xp:0, levels:0, turn,
+            message:'第 ' + turn.number + ' 回合，' + names[code] + ' 剩余生命 ' + turn.enemyHp};
+        }
+      } else {
+        s.hp -= loss;
+      }
       s.won = code === 'm_q';
       kind = s.won ? 'win' : code === 'X' ? 'chapter' : 'fight';
       message = '击败' + names[code] + (loss ? '，生命 −' + loss : '，未受伤');
@@ -306,30 +329,11 @@
       s.y = y;
     }
     s.steps++;
-    return { ok: true, kind, code, loss, xp, levels, message };
-  }
-
-  // 每次只结算勇士一击和可能发生的一次反击。击杀前勇士留在相邻格。
-  function practiceRound(s,x,y,code) {
-    const e=enemies[code], hit=s.atk-e.def;
-    if(!s.duel && damage(s,code)>=s.hp) {
-      return {ok:false,code,kind:'blocked',loss:0,message:'当前无法获胜'};
-    }
-    const prev=s.duel;
-    const enemyHp=Math.max(0,(prev?.enemyHp??e.hp)-hit);
-    const counter=Math.max(0,e.atk-s.def);
-    const turn={x,y,code,number:(prev?.number??0)+1,start:prev?.start??s.hp,enemyHp};
-    const loss=enemyHp ? counter : 0;
-    s.hp-=loss;
-    if(enemyHp){
-      s.duel=turn;
-    }else{
-      delete s.duel;
-      s.cleared.push(id(-1,x,y));
-      s.x=x;s.y=y;s.steps++;
-    }
-    return {ok:true,code,kind:enemyHp?'round':'fight',turn,loss,
-      message:'击败'+names[code]+'，'+(turn.start===s.hp?'未受伤':'生命 −'+(turn.start-s.hp))};
+    // 练习层沿用原来的单轮损血。正篇末轮返回整场损血，和速战完全一致。
+    if (turn && s.f === -1) return {ok:true, kind, code, loss:0, turn, message};
+    const result = {ok:true, kind, code, loss, xp, levels, message};
+    if (turn) result.turn = turn;
+    return result;
   }
 
   // 仅接受单线走廊中按顺序走出的事件和回合，不能靠读档跳过反击或重复领取。
@@ -337,24 +341,34 @@
     const sim=practice();
     const count=s.cleared.length;
     if(count>=lesson.length)return false;
-    for(let i=0;i<count+(s.duel?1:0);i++){
+    for(let i=0;i<count;i++){
       const {x,y,code}=lesson[i];
       const route=path(sim,x,y);
       if(!route?.length)return false;
       for(const p of route)if(!step(sim,p.x,p.y).ok)return false;
-      if(i===count){
-        if(!sim.duel || !Number.isInteger(s.duel.number))return false;
-        while(sim.duel && sim.duel.number<s.duel.number)step(sim,x,y);
-        if(!sim.duel || !Object.keys(sim.duel).every(k=>sim.duel[k]===s.duel[k]))return false;
-      }else{
-        while(sim.duel)step(sim,x,y);
-        if(sim.cleared[i]!==s.cleared[i] || code==='U')return false;
-      }
+      while(sim.duel)step(sim,x,y);
+      if(sim.cleared[i]!==s.cleared[i] || code==='U')return false;
     }
     if(!Object.keys(practice()).every(k=>['x','y','steps','cleared'].includes(k)||s[k]===sim[k]))return false;
-    if(s.duel && (sim.x!==s.x||sim.y!==s.y))return false;
     const extra=path(sim,s.x,s.y);
     return !!extra && sim.steps+extra.length<=s.steps;
+  }
+
+  // 先验证战前存档，再从相邻格重放每一击。末轮已结算的战斗不能恢复为进行中。
+  function validDuel(s) {
+    const d = s.duel;
+    if (!d || typeof d !== 'object' || Array.isArray(d) ||
+        Object.keys(d).length !== 6 || typeof d.code !== 'string') return false;
+    const foe = enemy(s,d.code);
+    if (!foe || ![d.x,d.y,d.number,d.start,d.enemyHp].every(Number.isSafeInteger) ||
+        d.number < 1 || d.number >= foe.hp || d.enemyHp <= 0 || s.won) return false;
+    const before = {...s, hp:d.start, cleared:s.cleared.slice()};
+    delete before.duel;
+    if (!valid(before) || tile(before,d.x,d.y) !== d.code) return false;
+    for (let n=0; n<d.number; n++) {
+      if (step(before,d.x,d.y,true).kind !== 'round') return false;
+    }
+    return s.hp === before.hp && Object.keys(before.duel).every(k=>own(d,k) && d[k]===before.duel[k]);
   }
 
   // 存档只记录事件顺序。两次事件之间，只有空地、已结算格和楼梯可供通行。
@@ -368,8 +382,9 @@
     if (!s || !Array.isArray(s.cleared) || s.cleared.length > grid.length) return false;
     if (s.version !== 5 || own(s, 'fire') || own(s, 'ice') || own(s, 'silver')) return false;
     if (![s.f, s.x, s.y, s.steps].every(Number.isSafeInteger) || s.steps < s.cleared.length) return false;
+    if (own(s,'duel')) return validDuel(s);
     if (s.f===-1) return tile(s,s.x,s.y)==='.' && validPractice(s);
-    if (s.f<0 || s.f>=maps.length || own(s,'duel')) return false;
+    if (s.f<0 || s.f>=maps.length) return false;
     if (!['.', 'U', 'V'].includes(tile(s, s.x, s.y))) return false;
     const check = initial(), open = free.slice();
     const queue = new Uint16Array(grid.length), dist = new Int16Array(grid.length);
@@ -436,6 +451,11 @@
     if (![s.f, s.x, s.y, s.hp, s.atk, s.def, s.keys, s.steps].every(Number.isSafeInteger) ||
         typeof s.won !== 'boolean' || s.hp <= 0 || s.x < 0 || s.x >= side || s.y < 0 || s.y >= side) return null;
     const copy = { ...s, cleared: s.cleared.slice() };
+    if (own(s,'duel')) {
+      if (s.version !== 5 || !valid(s)) return null;
+      copy.duel = {...s.duel};
+      return copy;
+    }
     if (copy.version === 4) {
       copy.version = 5;
       // 前五层完全相同。遇到旧六层事件时，只重放之前的事件，以免重复获得两条支路的物资。

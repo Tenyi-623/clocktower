@@ -49,10 +49,13 @@ const routes = require('./clicks.json');
           assert.equal(ev.turn.number,++n);
           assert.equal(ev.turn.enemyHp,Math.max(0,t.enemies[k].hp-n*(game.atk-t.enemies[k].def)));
           if(game.duel){
+            assert.equal(game.duel,ev.turn);
             assert.deepEqual([game.x,game.y,game.steps],[start.x,start.y,start.steps]);
             assert.equal(t.tile(game,p.x,p.y),k);
             assert.equal(t.valid({...game,hp:game.hp+1}),false);
             assert.equal(t.valid({...game,duel:{...game.duel,enemyHp:1}}),false);
+            assert.equal(t.migrate({...game,duel:{...game.duel,number:0}}),null);
+            assert.equal(t.migrate({...game,duel:{...game.duel,code:'X'}}),null);
             assert.equal(t.step(game,game.x,game.y).ok,false);
           }else{
             assert.equal(ev.loss,0);
@@ -432,6 +435,88 @@ for(const [f,up,down] of [
   stairs.set((f+1)+':'+down,[f,...coord(up)]);
 }
 const saved=game=>JSON.parse(JSON.stringify(game));
+const roundStats={fights:0,turns:0,reloads:0,archers:0,promotions:0,warps:0,wins:0};
+const roundFloors=new Set(),testedDuelSaves=new Set();
+function rejectTurn(state,note){
+  assert.equal(t.valid(state),false,note+' invalid turn accepted');
+  assert.equal(t.migrate(state),null,note+' invalid turn migrated');
+}
+
+// Drive the same action a round at a time, reloading at every unfinished turn.
+// Use pre-combat attributes even on the kill that grants a promotion or warps floors.
+function byRounds(s,{x,y},fast,after,note){
+  const code=t.tile(s,x,y),e=t.enemy(s,code);
+  if(!e){
+    assert.deepEqual(t.step(s,x,y,true),fast,note+' non-combat action');
+    assert.deepEqual(s,after,note);
+    return s;
+  }
+  const before=saved(s),hit=s.atk-e.def,counter=Math.max(0,e.atk-s.def);
+  const total=Math.ceil(e.hp/hit);
+  assert.ok(hit>0&&total>0);
+  assert.ok(!Object.hasOwn(fast,'turn'),note+' fast mode includes a turn');
+  if(fast.loss>0){
+    const lethal={...before,hp:fast.loss};
+    const blocked=t.step(lethal,x,y,true);
+    assert.deepEqual(blocked,t.step({...before,hp:fast.loss},x,y),note+' lethal check');
+    assert.equal(blocked.ok,false);
+    assert.deepEqual(lethal,{...before,hp:fast.loss});
+  }
+  let hp=s.hp,enemyHp=e.hp;
+  for(let number=1;number<=total;number++){
+    if(e.first)hp-=counter;
+    enemyHp=Math.max(0,enemyHp-hit);
+    if(!e.first&&enemyHp)hp-=counter;
+    const turn={x,y,code,number,start:before.hp,enemyHp};
+    const event=number===1?t.step(s,x,y,true):t.step(s,x,y);
+    roundStats.turns++;
+    assert.deepEqual(event.turn,turn,note+' round '+number);
+    assert.equal(s.hp,hp,note+' hero health');
+    if(!enemyHp){
+      assert.deepEqual(event,{...fast,turn},note+' final event');
+      assert.deepEqual(s,after,note+' final state');
+      assert.equal(event.loss,before.hp-hp);
+      assert.equal(Object.hasOwn(s,'duel'),false);
+      assert.deepEqual(t.score(s),t.score(after));
+      roundStats.fights++;
+      roundStats.archers+=Number(e.first);
+      roundStats.promotions+=event.levels;
+      roundStats.warps+=Number(event.kind==='chapter');
+      roundStats.wins+=Number(event.kind==='win');
+      roundFloors.add(before.f);
+      continue;
+    }
+    assert.equal(event.turn,s.duel);
+    assert.deepEqual([event.ok,event.kind,event.loss,event.xp,event.levels],[true,'round',counter,0,0]);
+    assert.deepEqual(s,{...before,hp,duel:turn},note+' only health and duel may change');
+    assert.equal(t.tile(s,x,y),code);
+    const snapshot=saved(s);
+    assert.equal(t.step(s,2*s.x-x,2*s.y-y).ok,false,note+' cannot leave mid-fight');
+    assert.deepEqual(s,snapshot);
+    assert.ok(t.valid(snapshot),note+' mid-fight save');
+    s=t.migrate(snapshot);
+    assert.deepEqual(s,snapshot,note+' restored duel');
+    assert.notEqual(s.duel,snapshot.duel,'duel must not alias the saved object');
+    assert.notEqual(s.cleared,snapshot.cleared);
+    roundStats.reloads++;
+    if(number===1&&!testedDuelSaves.has(before.f)){
+      testedDuelSaves.add(before.f);
+      for(const invalid of [null,[],{}, {...turn,x:s.x,y:s.y}, {...turn,code:'bad'},
+        {...turn,code:{toString:null}},{...turn,enemyHp:0},
+        {...turn,start:turn.start+1},{...turn,enemyHp:enemyHp+1},{...turn,number:total},
+        {...turn,number:0},{...turn,number:1.5},{...turn,number:Number.MAX_SAFE_INTEGER},
+        {...turn,extra:true}]){
+        rejectTurn({...s,duel:invalid},note);
+      }
+      rejectTurn({...s,hp:s.hp+1},note);
+      rejectTurn({...s,xp:s.xp+1},note);
+      rejectTurn({...s,won:true},note);
+      rejectTurn({...s,version:4},note);
+      rejectTurn({...after,duel:turn},note);
+    }
+  }
+  return s;
+}
 function checkReturn(game){
   const test=saved(game);
   const returnPath=game.f===6?['H7','G7','H2','I2']:['G6','G5','L2','K2'];
@@ -447,7 +532,7 @@ function checkReturn(game){
   assert.deepEqual(test,{...game,steps:game.steps+4});
 }
 function play(line) {
-  let game=t.initial(),warps=0,pots=0,bossLoss=0,gateOpen=false;
+  let game=t.initial(),manual=t.initial(),warps=0,pots=0,bossLoss=0,gateOpen=false;
   const levels=new Set([1]),lifts=new Set(),seals=new Set(),foes=new Set();
   const keys=[0,0,0],doors=[0,0,0];
   let fights=0;
@@ -528,6 +613,7 @@ function play(line) {
       }else assert.equal(event,'move');
       const resp=t.step(game,p.x,p.y);
       assert.ok(resp.ok,note+' '+resp.message);
+      manual=byRounds(manual,p,resp,game,note);
       assert.equal(resp.kind,last&&code==='X'?'chapter':event,note);
       assert.deepEqual([resp.loss,resp.xp,resp.levels],[loss,xp,promotions],note);
       assert.deepEqual(game,expected,note+' state at step '+game.steps);
@@ -571,6 +657,33 @@ function play(line) {
   return full;
 }
 const cleared=routes.map(play);
+assert.equal(roundFloors.size,8);
+assert.equal(testedDuelSaves.size,8);
+assert.equal(roundStats.warps,routes.length);
+assert.equal(roundStats.wins,routes.length);
+assert.ok(roundStats.archers&&roundStats.promotions&&roundStats.reloads);
+console.log('PASS: round/fast parity, including mid-fight reloads',roundStats);
+
+// Even a lethal first sword stroke must allow one opening shot from an archer.
+// Exercise the exact-HP boundary and an impenetrable enemy at the same location.
+{
+  const [x,y]=coord('G5'),code=t.maps[3][y][x],e=t.enemies[code];
+  assert.ok(e.first);
+  const hero={...t.initial(),f:3,x,y:y+1,atk:e.hp+e.def,def:0,hp:e.atk+1};
+  const fast=saved(hero),slow=saved(hero);
+  const result=t.step(fast,x,y);
+  assert.equal(result.loss,e.atk);
+  assert.deepEqual(t.step(slow,x,y,true),{...result,turn:{x,y,code,number:1,start:hero.hp,enemyHp:0}});
+  assert.deepEqual(slow,fast);
+  assert.equal(slow.hp,1);
+  for(const invalid of [{...hero,hp:e.atk},{...hero,atk:e.def,def:e.atk}]){
+    const manual=saved(invalid),normal=saved(invalid);
+    const denied=t.step(manual,x,y,true);
+    assert.deepEqual(denied,t.step(normal,x,y));
+    assert.equal(denied.kind,'blocked');
+    assert.deepEqual(manual,invalid);
+  }
+}
 assert.ok(cleared.includes(true),'need a complete run clearing all 36 fights and 21 coloured doors');
 assert.equal(testedStairs.size,stairs.size);
 assert.deepEqual([...testedDoors].sort(),Object.keys(gateResource).sort());

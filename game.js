@@ -36,17 +36,17 @@ const strategy=[
 ];
 const floorTitle=f=>f===-1?'启程练习场':labels[f];
 const lessons=[
- ['拾取黄钥匙','点金框里的钥匙，勇士会自动走过去。也可以用方向键移动。'],
- ['打开黄门','走到黄门前，再往前走一步。开门消耗一把同色钥匙。'],
- ['挑战石卫','蓝色 ×3 是反击次数，黄字 30 是预计损血。碰到石卫试一试。'],
- ['喝下血瓶','刚才损失了 30 点生命。走到血瓶上，正好补回 30 点。'],
- ['用红宝石加攻','石卫脚下的 +2/+6 表示加攻临界。拿到红宝石，能少挨一次反击。'],
- ['用蓝宝石加防','石卫只会反击 2 次了。再加 2 防，每次少掉 2 血。'],
- ['再战石卫','现在只损 16 血。留意每轮的伤害，看看比第一战少了多少。'],
- ['抵消伤害','大蓝宝石加 3 防。防御达到守晶兽的攻击力 10，就不会掉血。'],
+ ['拾取黄钥匙','点金框里的钥匙自动走过去，也能用方向键移动。'],
+ ['打开黄门','走进黄门，消耗一把黄钥匙。门和钥匙要同色。'],
+ ['读懂石卫脚下的数字','蓝色 ×3 表示反击 3 次，黄色 30 是总损血。先打一场看看。'],
+ ['喝下血瓶','石卫反击 3 次，每次掉 10 血。喝下血瓶正好补回 30。'],
+ ['白字 +2/+6 怎么读','从 10 攻算，加 2 攻只要打 3 下，加 6 攻只要打 2 下。去拿红宝石。'],
+ ['再拿蓝宝石','红宝石让反击从 3 次变 2 次。现在加 2 防，每次能再省 2 血。'],
+ ['再战石卫','蓝宝石让每次反击从 10 降到 8。两次共损 16 血。'],
+ ['抵消伤害','蓝宝石加 3 防。防御追平守晶兽的 10 攻，就不会掉血。'],
  ['装备短剑','短剑加 5 攻，捡起就生效。装备和宝石的加成可以叠加。'],
- ['无伤战斗','绿字 0 表示不会掉血。守晶兽依然能反击，试着击败它。'],
- ['踏上楼梯','一楼起战斗直接结算，生命和攻防从初始值开始。练习道具留在这里。']
+ ['无伤战斗','绿字 0 表示不掉血。守晶兽依然能反击，试着击败它。'],
+ ['踏上楼梯','进入一楼后恢复初始属性，练习道具留在这里。']
 ];
 let nextGoal=null,goalTrail=[],returnTo=null;
 const practiceLog=()=>[{text:'沿着亮框走，拿到黄钥匙。',type:'good'},{text:'练习层只有一条路。'}];
@@ -89,7 +89,8 @@ const chapterLog=()=>[{text:'正前方血瓶 +80，剑盾都能拿。',type:'goo
 let s=Tower.practice(),logs=practiceLog(),history=[],active=false,hover=null,trail=[],motion=null,particles=[],lastDraw=0;
 // 旧版 loss 只控制单行损血。新版双行角标默认显示，保留旧存档和音效偏好。
 const prefs=fetchData('options');
-let options={audio:prefs?.audio!==false,music:prefs?.music??(prefs?.audio!==false),badges:prefs?.badges!==false,glide:prefs?.glide!==false};
+let options={audio:prefs?.audio!==false,music:prefs?.music??(prefs?.audio!==false),badges:prefs?.badges!==false,glide:prefs?.glide!==false,
+  rounds:prefs?.rounds===true,zoom:prefs?.zoom===true};
 let checkpoint=null;
 const snap=()=>({s:copy(s),logs:copy(logs),facing});
 function restore(value){
@@ -123,16 +124,16 @@ const loaded=resume(old);
 function payload(){return {...snap(),history,checkpoint,...(returnTo?{returnTo}:{})}}
 function saveAuto(){write('current',payload())}
 function line(text,type=''){logs=[{text,type},...logs].slice(0,3)}
-function forecast(k){
-  const lost=damage(s,k),gains=Tower.criticals(s,k),hits=counters(s,k);
+function forecast(k,hero=s){
+  const lost=damage(hero,k),gains=Tower.criticals(hero,k),hits=counters(hero,k);
   const loss=Number.isFinite(lost)?String(lost):'∞';
   const threshold=gains.map(n=>'+'+n).join('/')||'—';
-  const tone=lost>=s.hp?'fatal':lost?'loss':'safe';
+  const tone=lost>=hero.hp?'fatal':lost?'loss':'safe';
   const count=Number.isFinite(hits)?hits:'—',saved=lost>0?count:0;
   const e=enemies[k];
   const role=[e.trait,e.xp?'经验 +'+e.xp:''].filter(Boolean).join(' · ');
   const changes=gains.map((n,i)=>{
-    const after=counters({atk:s.atk+n},k);
+    const after=counters({atk:hero.atk+n},k);
     return '攻 +'+n+(!i&&!Number.isFinite(hits)?' 破防':'')+' → 反击 '+after+' 次'
   }).join('，');
   const desc=(role?role+'。':'')+(Number.isFinite(lost)?
@@ -144,10 +145,37 @@ function itemBadge(it){
   const text='+'+it.value;
   return {text,desc:it.label===it.name?text:it.label+' '+text};
 }
+// 把数字牌放在邻接的内墙，先分配只有一面墙可用的怪物。分配固定，打怪后其余牌不跳位。
+const plates=new Map();
+for(let f=-1;f<maps.length;f++){
+ const rows=Tower.rows(f),taken=new Set(),foes=[];
+ for(let y=1;y<=11;y++)for(let x=1;x<=11;x++){
+   if(!enemies[rows[y][x]])continue;
+   const out=x<6?-1:1;
+   const walls=[[0,1],[out,0],[-out,0],[0,-1]].filter(([dx,dy])=>
+     x+dx>0&&x+dx<12&&y+dy>0&&y+dy<12&&rows[y+dy][x+dx]==='#');
+   foes.push({x,y,walls});
+ }
+ for(const {x,y,walls} of foes.sort((a,b)=>a.walls.length-b.walls.length)){
+   const pair=walls.find(([dx,dy])=>!taken.has(stamp(x+dx,y+dy)));
+   if(!pair)continue;
+   taken.add(stamp(x+pair[0],y+pair[1]));
+   plates.set(f+stamp(x,y),pair);
+ }
+}
+// 三楼大厅、四楼中廊两处没有贴墙，数字跟随勇士的位置避让。
+function placePlate(tag,x,y){
+ const [dx,dy]=plates.get(s.f+stamp(x,y))||[0,s.x===x&&s.y===y-1?1:-1];
+ tag.style.gridArea=(y+dy+1)+' / '+(x+dx+1);
+ tag.dataset.side=dx>0?'right':dx<0?'left':dy>0?'below':'above';
+}
 let badgeState='';
 function updateBadges(){
   const sig=[options.badges,s.f,s.atk,s.def,s.hp,s.baseAtk,s.baseDef,s.cleared.join('.')].join(':');
-  if(sig===badgeState)return;
+  if(sig===badgeState){
+    for(const el of all('.monsterTag.roaming'))placePlate(el,+el.dataset.x,+el.dataset.y);
+    return
+  }
   badgeState=sig;
   const layer=$('#badges');
   layer.replaceChildren();
@@ -165,7 +193,14 @@ function updateBadges(){
       tag.textContent=text;
     }else{
       const prediction=forecast(k);
-      tag.className='monsterTag'+(enemies[k].first?' first':'')+(isGuard(k)?' gate':'');
+      tag.className='monsterTag';
+      if(!plates.has(s.f+stamp(x,y))){
+        tag.classList.add('roaming');
+        tag.dataset.x=x;tag.dataset.y=y;
+      }
+      placePlate(tag,x,y);
+      if(enemies[k].first||isGuard(k))tag.innerHTML='<span class="badgeTrait">'+
+        (isGuard(k)?'<i class="flag"></i>':'')+(enemies[k].first?'先':'')+'</span>';
       tag.setAttribute('aria-label',stamp(x,y)+' '+names[k]+'，'+prediction.desc);
       if(prediction.threshold!=='—'){
         const label=document.createElement('b');
@@ -175,8 +210,8 @@ function updateBadges(){
         tag.append(label)
       }
       const count=prediction.count==='—'?'—':'×'+prediction.count;
-      const compact=count.length+prediction.loss.length>=6;
-      tag.insertAdjacentHTML('beforeend','<span class="cost'+(compact?' compact':'')+'"><b class="counter">'+count+'</b><b class="'+prediction.tone+'">'+prediction.loss+'</b></span>');
+      const fit=Math.min(1,4.22/(count.length+prediction.loss.length));
+      tag.insertAdjacentHTML('beforeend','<span class="cost" style="--fit:'+fit+'"><b class="counter">'+count+'</b><b class="'+prediction.tone+'">'+prediction.loss+'</b></span>');
     }
     layer.appendChild(tag);
   }
@@ -195,6 +230,28 @@ function guardCost(){
     return label+' '+(Number.isFinite(n)?'−'+n:'未破防')
   }).join('  ')
 }
+function markedMonster(k,hero){
+ const p=forecast(k,hero);
+ return '<span class="sampleMonster">'+emblem(k)+'<b>'+p.threshold+'</b><span><b class="counter">×'+p.count+'</b><b class="'+p.tone+'">'+p.loss+'</b></span></span>';
+}
+// 对照只改攻击，防御始终用拿蓝宝石之前的值。
+function compareGem(review=false){
+ const before=Tower.practice(),after={...before,atk:before.atk+Tower.item(before,'r').value};
+ const e=enemies.T,first=forecast('T',before),second=forecast('T',after);
+ function column(hero,label){
+  const hit=hero.atk-e.def,turns=Math.ceil(e.hp/hit),n=counters(hero,'T');
+  return '<section><h3>'+label+' · '+hero.atk+' 攻</h3>'+markedMonster('T',hero)+
+    '<span>每击 '+hero.atk+' − '+e.def+' = <b>'+hit+'</b></span><strong>'+turns+' 击打完 '+e.hp+' 血</strong>'+
+    '<span class="counter">反击 '+n+' 次</span><b>损血 '+damage(hero,'T')+'</b></section>'
+ }
+ dialog('红宝石让你少挨了一次打',
+  '<div id="compareGem"><p>石卫有 <b>'+e.hp+' 血、'+e.def+' 防</b>。11 攻打 3 下只有 21 点伤害，12 攻打 3 下刚好够。</p>'+
+  '<div class="compareGrid">'+column(before,'拾取前')+column(after,'拾取后')+'</div>'+
+  '<p class="saved">击杀时它无法反击，少挨一次省下 '+(first.loss-second.loss)+' 血。</p>'+
+  '<p><b class="accent">'+first.threshold+'</b> 都从 10 攻算。加 2 到 12 攻要打 3 下，加 6 到 16 攻只要 2 下。</p>'+
+  '<p>现在从 12 攻算，白字变成 <b>'+second.threshold+'</b>。加 4 到 16 攻打 2 下，加 16 到 28 攻一击击败。</p></div>',
+  [review?['返回说明',help,true]:['去拿蓝宝石',null,true]]);
+}
 function updateLesson(){
  const practice=s.f===-1,box=$('#lesson'),skip=$('#skipTutorial');
  $('#world').classList.toggle('training',practice);
@@ -206,12 +263,12 @@ function updateLesson(){
  goalTrail=path(s,target.x,target.y)?.slice(0,-1)||[];
  skip.textContent=returnTo?'返回原进度':'跳过教学';
  const [title,desc]=lessons[i];
- const noBadges=!options.badges&&[2,4,9].includes(i);
+ const example=[2,4,5,6,9].includes(i);
  $('#lessonTitle').textContent=title;
  $('#lessonCount').textContent=String(i+1).padStart(2,'0')+' / '+lessons.length;
- $('#lessonText').textContent=noBadges?'点顶部眼睛图标显示反击、临界和预计损血。也可以沿金框继续练习。':
-  last&&returnTo?'走上楼梯即可回到原进度。练习中的攻防、生命和步数不会带回去。':desc;
- $('#lessonArt').innerHTML=emblem(tutorialGems[target.code]||target.code);
+ $('#lessonText').textContent=last&&returnTo?'上楼回到原进度。练习中的属性和步数不会带回去。':
+  last?(options.rounds?'已开启全塔逐回合。':'一楼起切回快战。')+desc:desc;
+ $('#lessonArt').innerHTML=example?markedMonster(i===9?'B':'T',s):emblem(tutorialGems[target.code]||target.code);
  paintIcons(box)
 }
 function update(){
@@ -234,6 +291,12 @@ function update(){
   $('#undo').disabled=!history.length;
   $('#glide').setAttribute('aria-pressed',String(options.glide));
   $('#showLoss').setAttribute('aria-pressed',String(options.badges));
+  $('#roundMode').setAttribute('aria-pressed',String(options.rounds));
+  $('#roundMode').title='正篇逐回合战斗已'+(options.rounds?'开启':'关闭')+' (R)，第 0 层固定逐回合';
+  $('#zoom').setAttribute('aria-pressed',String(options.zoom));
+  $('#zoom span').textContent=options.zoom?'全图':'放大';
+  $('#zoom').title=options.zoom?'显示完整地图':'放大地图，拖动查看';
+  updateView();
   $('#sound').setAttribute('aria-pressed',String(options.audio));$('#sound use').setAttribute('href',options.audio?'#volume':'#mute');
   $('#sound').title=options.audio?'关闭音效 (M)':'打开音效 (M)';
   $('#music').setAttribute('aria-pressed',String(options.music));
@@ -292,10 +355,12 @@ function toggle(k){
   options[k]=!options[k];write('options',options);
   if(k==='music'){unlocked=true;syncMusic()}else fx('ui');
   update();
-  if(k==='badges')notify(options.badges?'底部两档临界 · 蓝字反击 · 右下损血':'已隐藏怪物角标',1550);
+  if(k==='badges')notify(options.badges?'白字加攻 · 蓝字反击 · 右下损血':'已隐藏怪物数字牌',1550);
+  if(k==='rounds')notify((options.rounds?'正篇逐回合战斗已开启':'正篇已切回快速战斗')+(s.f===-1?'。第 0 层始终逐回合。':''),2100);
+  if(k==='zoom'&&options.zoom)notify('拖动地图查看，移动时跟随勇士',1750);
   if(k==='glide')notify(options.glide?'按住连走，松开即停':'单步模式，每次按下走一格',1550)
 }
-// 每帧 32×32 点阵，图集按 2 倍导出。角标只移动位置，不改变像素大小。
+// 每帧 32×32 点阵，图集按 2 倍导出。
 function sprite(k,x,y,size=64){
   k=art(k);
   const ext=extra.indexOf(k),idx=ext<0?codes.indexOf(k):ext;
@@ -369,19 +434,19 @@ function draw(now){
   const item='bKrSpH'.includes(k)||k.startsWith('i_'),foe=!!enemies[k];
   const cycle=t/350+i+j*3;
   if(item)glow(x,y,35,k==='b'?'#5ea1ffbd':k==='r'?'#ff4f7499':'#ffe67c93');
-  const raised=foe&&options.badges;
   if(item||foe){
-    ctx.fillStyle='#241e3659';ctx.beginPath();ctx.ellipse(x,y+(raised?7:20),item?14:20,5,0,0,Math.PI*2);ctx.fill()
+    ctx.fillStyle='#241e3659';ctx.beginPath();ctx.ellipse(x,y+(foe?23:20),item?14:22,5,0,0,Math.PI*2);ctx.fill()
   }
   const yy=y+(item?Math.sin(cycle)*2.5-2:0);
   if(item)sprite(tutorialGems[k]||k,x-4,yy-4);
   else if(foe){
     const col=poses.indexOf(art(k));
-    ctx.drawImage(stepSheet,col*cell,stance*cell,cell,cell,i*cell,j*cell-(raised?12:0),cell,cell)
+    // 图集四周有透明留白。放大 25% 后所有实体像素仍在本格内。
+    ctx.drawImage(stepSheet,col*cell,stance*cell,cell,cell,x-40,y-40,80,80)
   }
   else sprite(k,x,yy);
-  if(foe&&isGuard(k)){
-    // 旗放在怪物右侧，左侧给先攻，底部两行完整留给数字。
+  if(foe&&isGuard(k)&&!options.badges){
+    // 隐藏数字牌时仍保留守关标记。
     ctx.fillStyle='#25142c';ctx.fillRect(x+18,y-32,14,18);
     ctx.fillStyle='#c12f35';ctx.fillRect(x+20,y-30,10,14);
     ctx.fillStyle='#ffdb77';
@@ -417,6 +482,24 @@ function draw(now){
   ctx.globalAlpha=1
  }else particles=[];
 }
+// 手机全图只裁去外围墙。放大后可拖动查看七格范围，人物走动时重新跟随。
+const compact=matchMedia('(max-width:820px), (max-height:580px) and (orientation:landscape)');
+const scene=$('.scene'),view=$('.viewport');
+let camera=null,drag=null,dragged=false;
+function pan(x,y){
+ const limit=v=>Math.max(0,Math.min(6,v));
+ camera={x:limit(x),y:limit(y)};
+ scene.style.transform='translate('+(-camera.x*100/13)+'%,'+(-camera.y*100/13)+'%)';
+}
+function updateView(){
+ const zoom=options.zoom&&compact.matches;
+ view.classList.toggle('zoomed',zoom);
+ if(!zoom){scene.style.transform='';camera=null;drag=null;return}
+ // 教学提示占据上方约两格，让人物和目标都落在提示下方。
+ const goal=nextGoal&&Math.abs(nextGoal.x-s.x)<=5&&Math.abs(nextGoal.y-s.y)<=3?nextGoal:s;
+ pan((s.x+goal.x)/2-3,(s.y+goal.y)/2-(nextGoal?4:3))
+}
+compact.addEventListener?.('change',updateView);
 function hideHint(){clearTimeout(peekTimer);clearTimeout(peekEnd);$('#tip').hidden=true;hover=null}
 function tooltip(x,y){
  if(active||modal.open)return;
@@ -430,26 +513,53 @@ function tooltip(x,y){
    paintIcons(tip)
  }else tip.textContent=names[k]+' · '+tail;
  tip.hidden=false;
- const left=map.offsetLeft+(x+.5)*map.clientWidth/13-tip.offsetWidth/2;
- tip.style.left=Math.min(map.clientWidth-tip.offsetWidth,Math.max(0,left))+'px';
- const top=map.offsetTop+y*map.clientWidth/13-tip.offsetHeight-6;
- tip.style.top=(top<0?(y+1)*map.clientWidth/13+4:top)+'px';
+ const r=map.getBoundingClientRect(),box=view.getBoundingClientRect(),unit=r.width/13;
+ const left=r.left-box.left+(x+.5)*unit-tip.offsetWidth/2;
+ tip.style.left=Math.min(box.width-tip.offsetWidth,Math.max(0,left))+'px';
+ const top=r.top-box.top+y*unit;
+ tip.style.top=Math.max(0,Math.min(box.height-tip.offsetHeight,top>tip.offsetHeight+6?top-tip.offsetHeight-6:top+unit+4))+'px';
 }
 function gridPoint(ev){
  const r=map.getBoundingClientRect();
  return [Math.floor((ev.clientX-r.left)*13/r.width),Math.floor((ev.clientY-r.top)*13/r.height)]
 }
+// 数字牌只提供预览，点墙上的牌子不会误触战斗。
+function inspectPoint(ev){
+ const point=gridPoint(ev);
+ if(!options.badges||enemies[tile(s,...point)])return point;
+ for(const el of all('.monsterTag')){
+   const r=el.getBoundingClientRect();
+   if(ev.clientX>=r.left&&ev.clientX<r.right&&ev.clientY>=r.top&&ev.clientY<r.bottom){
+     const at=el.dataset.at;
+     return [at.charCodeAt(0)-65,Number(at.slice(1))-1];
+   }
+ }
+ return point
+}
 // 触屏长按只看预报，松手时吞掉这一次点击，普通轻点仍直接行动。
 map.addEventListener('pointerdown',ev=>{
  if(!ev.isPrimary)return;
- inspecting=false;hideHint();
+ inspecting=dragged=false;hideHint();
+ if(camera&&!active&&ev.button===0){
+   drag={id:ev.pointerId,x:ev.clientX,y:ev.clientY,start:camera};
+   map.setPointerCapture(ev.pointerId)
+ }
  if(ev.pointerType==='mouse'||active||s.won)return;
- const [x,y]=gridPoint(ev);
+ const [x,y]=inspectPoint(ev);
  if(enemies[tile(s,x,y)])peekTimer=setTimeout(()=>{
     inspecting=true;tooltip(x,y)
  },360)
 });
-map.addEventListener('pointermove',ev=>{if(ev.pointerType==='mouse')tooltip(...gridPoint(ev))});
+map.addEventListener('pointermove',ev=>{
+ if(drag&&drag.id===ev.pointerId){
+   const dx=ev.clientX-drag.x,dy=ev.clientY-drag.y;
+   if(!dragged&&dx*dx+dy*dy<36)return;
+   dragged=true;hideHint();
+   const unit=map.getBoundingClientRect().width/13;
+   pan(drag.start.x-dx/unit,drag.start.y-dy/unit);
+ }else if(ev.pointerType==='mouse')tooltip(...inspectPoint(ev))
+});
+map.addEventListener('lostpointercapture',ev=>{if(drag?.id===ev.pointerId)drag=null});
 map.addEventListener('pointerleave',ev=>{if(ev.pointerType==='mouse')hideHint()});
 map.addEventListener('pointerup',()=>{
  clearTimeout(peekTimer);
@@ -458,7 +568,7 @@ map.addEventListener('pointerup',()=>{
 map.addEventListener('pointercancel',hideHint);
 map.addEventListener('contextmenu',ev=>ev.preventDefault());
 map.addEventListener('click',ev=>{
- if(inspecting){inspecting=false;return}
+ if(inspecting||dragged){inspecting=dragged=false;return}
  if(ev.detail)aim(...gridPoint(ev))
 });
 // 每次输入接管当前路线。逻辑坐标先落格，动画不阻塞下一个指令。
@@ -478,6 +588,24 @@ function rise(previous){
   for(const n of ['atk','def','level'])$('#'+n).animate([{color:'#fff7c1',textShadow:'0 0 14px #ffc74c',transform:'scale(1.3)'},{}],{duration:620})
  }
 }
+// 快速战斗和逐回合的最后一击共用日志、升级和章节检查点。
+function reportAction(result,previous){
+ const changed=result.kind==='stairs'||result.kind==='chapter';
+ if(changed){particles=[];if(!reduced)map.animate([{opacity:.52},{opacity:1}],{duration:180})}
+ if(result.kind==='chapter'){
+   logs=chapterLog();checkpoint=snap();
+   notify('沉钟铸城 · 击败红旗守卫，收集三枚钟印',2200)
+ }else if(result.xp){
+   line(names[result.code]+(result.loss?'  −'+result.loss+' 血':'  无伤')+' · 经验 +'+result.xp,result.loss?'bad':'good');
+   if(isGuard(result.code)&&!result.levels)notify('击败'+names[result.code]+' · 剩余 '+s.hp+' 血',1100);
+   if(result.levels)rise(previous)
+ }else if(changed){
+   line('进入'+labels[s.f]);
+   if(!gateCells[s.f].some(({x,y})=>tile(s,x,y)==='.'))notify(strategy[s.f],2600)
+ }else line(result.message,result.loss?'bad':result.kind==='item'?'good':'');
+ if(changed)$('#rise').hidden=true;
+ burst(s.x,s.y,result.levels?'rise':result.kind)
+}
 function travel(route,d=''){
  if(!route.length)return;
  active=true;hideHint();focusAt=null;$('#toast').hidden=true;
@@ -487,31 +615,16 @@ function travel(route,d=''){
  function tick(){
   if(walking&&downToken===null)return;
   const {x,y}=route.shift();
-  const previous={x:s.x,y:s.y,atk:s.atk,def:s.def,time:performance.now(),ms:speed};
-  const result=step(s,x,y);
+  const previous={x:s.x,y:s.y,atk:s.atk,def:s.def,f:s.f,time:performance.now(),ms:speed};
+  const result=step(s,x,y,options.rounds);
   if(!result.ok){halt();notify(result.message);update();return}
   facing=x>previous.x?'right':x<previous.x?'left':y>previous.y?'down':'up';
   foot=foot===1?2:1;
   if(result.kind==='graduate'){leavePractice();return}
-  if(result.turn){showRound(result.turn);return}
+  if(result.turn){showRound(result.turn,false,result,previous);return}
   const changed=result.kind==='stairs'||result.kind==='chapter';
   motion=changed||!speed||reduced?null:previous;
-  if(result.kind!=='move'){
-   if(changed){particles=[];if(!reduced)map.animate([{opacity:.52},{opacity:1}],{duration:180})}
-   if(result.kind==='chapter'){
-    logs=chapterLog();checkpoint=snap();
-    notify('沉钟铸城 · 击败红旗守卫，收集三枚钟印',2200)
-   }else if(result.xp){
-    line(names[result.code]+(result.loss?'  −'+result.loss+' 血':'  无伤')+' · 经验 +'+result.xp,result.loss?'bad':'good');
-    if(isGuard(result.code)&&!result.levels)notify('击败'+names[result.code]+' · 剩余 '+s.hp+' 血',1100);
-    if(result.levels)rise(previous)
-   }else if(changed){
-    line('进入'+labels[s.f]);
-    if(!gateCells[s.f].some(({x,y})=>tile(s,x,y)==='.'))notify(strategy[s.f],2600)
-   }else line(result.message,result.loss?'bad':result.kind==='item'?'good':'');
-   if(changed)$('#rise').hidden=true;
-   burst(s.x,s.y,result.levels?'rise':result.kind)
-  }
+  if(result.kind!=='move')reportAction(result,previous);
   if(result.kind!=='move'||s.steps%2===0)fx(result.levels?'rise':changed?'stairs':result.kind);
   if(walking&&options.glide&&(result.kind==='move'||s.f>=0&&result.kind==='item')){
     const [dx,dy]=dirs[d],nx=s.x+dx,ny=s.y+dy,next=tile(s,nx,ny);
@@ -524,6 +637,7 @@ function travel(route,d=''){
   }
   update();
   if(!active){
+    if(s.f===-1&&result.code==='r')compareGem();
     if(s.won)victory();
     return;
   }
@@ -603,8 +717,9 @@ function leavePractice(){
    restore({s:initial(),logs:freshLog(),facing:'up'});history=[];checkpoint=null
  }
  update();saveAuto();fx('stairs');
- if(s.won)victory();
- else notify(back?'已回到原进度':'进入一楼，战斗将直接结算。',2100)
+ if(s.duel)showRound(s.duel,true);
+ else if(s.won)victory();
+ else notify(back?'已回到原进度':options.rounds?'进入一楼，已开启全塔逐回合。':'进入一楼，战斗将直接结算。',2100)
 }
 $('#skipTutorial').onclick=leavePractice;
 
@@ -617,44 +732,61 @@ function retreat(){
    update();saveAuto()
  }
 }
-function showRound(turn,silent=false){
+function showRound(turn,silent=false,result=null,previous=s){
  halt();
- const e=enemies[turn.code],remaining=turn.enemyHp;
- const hit=s.atk-e.def,retaliation=Math.max(0,e.atk-s.def);
- const total=Math.ceil(e.hp/hit),lost=turn.start-s.hp,last=!remaining;
- if(!silent)fx('fight');
- if(last){
-  line('击败'+e.name+'，'+(lost?'损血 '+lost:'未受伤'),lost?'bad':'good');
-  burst(turn.x,turn.y,'fight')
- }
+ const e=enemies[turn.code],remaining=turn.enemyHp,practice=previous.f===-1;
+ // 升级在击杀后结算，战斗面板始终使用出手前的攻防。
+ const {atk,def}=previous,hit=atk-e.def,retaliation=Math.max(0,e.atk-def);
+ const total=Math.ceil(e.hp/hit),lost=turn.start-s.hp,last=!remaining,attacked=e.first||!last;
+ if(!silent)fx(result.levels?'rise':result.kind==='win'?'win':'fight');
+ if(last)reportAction(result,previous);
  update();saveAuto();
  const fighter=(icon,name,hp,initialHp,atk,def,previousHp)=>
   '<div class="combatant">'+emblem(icon)+'<strong>'+name+'</strong>'+
   '<div class="duelHp">生命 <b>'+hp+'</b> / '+initialHp+'</div>'+
   '<div class="duelTrack"><i style="width:'+(hp/initialHp*100)+'%;--before:'+(previousHp/initialHp*100)+'%"></i></div>'+
   '<div class="duelStats">攻 '+atk+'　防 '+def+'</div></div>';
- const summary=last?(turn.code==='B'?'防御达到 10，挨了两次反击也没有掉血。':s.atk===10?
-   '你打了 4 次，石卫只还击 3 次。下一步去喝血瓶。':'比第一战少挨 1 次，每次少掉 2 血，一共省了 14 血。'):
-   turn.code==='B'?'守晶兽的攻击等于你的防御，反击伤害为 0。':s.atk===10?
-   '你先出手。敌人活着才会反击，击败它的那一轮不会掉血。':
-   '有了宝石，你每击能打 8 点。石卫每次反击也只扣 8 血。';
- dialog('第 0 层 · 战斗演练',
-  '<div id="duel" data-round="'+turn.number+'" data-counter="'+(last?'none':retaliation?'hit':'block')+'"><div class="roundTitle" aria-live="polite"><strong>第 '+turn.number+' / '+total+' 回合</strong>'+
+ let summary;
+ if(practice){
+   summary=last?(turn.code==='B'?'防御达到 10，挨了两次反击也没有掉血。':atk===10?
+     '你打了 4 次，石卫只还击 3 次。下一步去喝血瓶。':'红宝石省 10 血，蓝宝石再省 4 血。比第一战少掉 14 血。'):
+     turn.code==='B'?'守晶兽的攻击等于你的防御，反击伤害为 0。':atk===10?
+     '你先出手。石卫活着才会反击，击败它的那一轮不会掉血。':
+     '红宝石让每击伤害从 6 变成 8。石卫只剩 2 次反击机会。';
+ }else if(last){
+   summary=result.message+'。'+(e.first?'先攻敌人在最后一轮也会出手。':'');
+ }else{
+   summary=(e.first?'敌人先攻，每轮先射一箭。':'勇士先攻，击杀时敌人无法反击。')+
+    '预计还需 '+(total-turn.number)+' 击，共损血 '+damage(previous,turn.code)+'。';
+ }
+ const heroRow='<div class="heroHit"><b>勇士攻击</b><span>'+atk+' 攻 − '+e.def+' 防</span><strong>敌方 −'+hit+'</strong></div>';
+ const enemyRow='<div class="enemyHit"><b>'+(e.first?'敌方先攻':last?'敌方倒下':'敌方反击')+'</b><span>'+
+  (attacked?e.atk+' 攻 − '+def+' 防':'无法反击')+'</span><strong>'+
+  (!attacked?'—':retaliation?'勇士 −'+retaliation:'勇士无伤')+'</strong></div>';
+ dialog(practice?'第 0 层 · 战斗演练':'第 '+(previous.f+1)+' 层 · '+e.name,
+  '<div id="duel" data-round="'+turn.number+'" data-first="'+e.first+'" data-counter="'+(!attacked?'none':retaliation?'hit':'block')+'"><div class="roundTitle" aria-live="polite"><strong>第 '+turn.number+' / '+total+' 回合</strong>'+
   '<span>'+(last?'胜利 · ':'')+'累计损血 '+lost+'</span></div>'+
-  '<div class="versus">'+fighter('P','勇士',s.hp,turn.start,s.atk,s.def,s.hp+(last?0:retaliation))+'<span>VS</span>'+
+  '<div class="versus">'+fighter('P','勇士',s.hp,turn.start,atk,def,s.hp+(attacked?retaliation:0))+'<span>VS</span>'+
   fighter(turn.code,e.name,remaining,e.hp,e.atk,e.def,e.hp-(turn.number-1)*hit)+'</div>'+
-  '<div class="strikes"><div><b>勇士攻击</b><span>'+s.atk+' 攻 − '+e.def+' 防</span><strong>'+e.name+' −'+hit+'</strong></div>'+
-  '<div><b>'+e.name+(last?'倒下':'反击')+'</b><span>'+(last?'无法反击':e.atk+' 攻 − '+s.def+' 防')+'</span>'+
-  '<strong>'+(last?'—':retaliation?'勇士 −'+retaliation:'勇士无伤')+'</strong></div></div>'+
+  '<div class="strikes">'+(e.first?enemyRow+heroRow:heroRow+enemyRow)+'</div>'+
   '<p class="roundTip">'+summary+'</p></div>'+
   '<div class="choices">'+(last?'':'<button id="retreat">退回战前</button>')+
-  '<button id="nextRound" class="primary">'+(last?'继续前进':'下一回合')+'</button></div>');
- if(!last)$('#retreat').onclick=retreat;
- $('#nextRound').onclick=()=>{
-  if(last){modal.close();map.focus({preventScroll:true});return}
-  const result=step(s,turn.x,turn.y);
-  if(result.turn)showRound(result.turn)
+  (practice||last?'':'<button id="finishFight">本场速战</button>')+
+  '<button id="nextRound" class="primary">'+(last?(s.won?'查看评分':'继续前进'):'下一回合')+'</button></div>');
+ function advance(fast){
+  if(last){
+    modal.close();
+    if(s.won)victory();else map.focus({preventScroll:true});
+    return
+  }
+  const before={atk:s.atk,def:s.def,f:s.f};
+  let ev;
+  do{ev=step(s,turn.x,turn.y,true)}while(fast&&ev.kind==='round');
+  if(ev.turn)showRound(ev.turn,false,ev,before)
  }
+ if(!last)$('#retreat').onclick=retreat;
+ if($('#finishFight'))$('#finishFight').onclick=()=>advance(true);
+ $('#nextRound').onclick=()=>advance(false)
 }
 function reset(){
  if(s.f===-1){
@@ -722,12 +854,13 @@ function book(f=s.f){
  for(const [k,n] of [...group].sort(([a],[b])=>order(a)-order(b))){
    const e=Tower.enemy(s,k),gone=!n,p=forecast(k);
    const color=gone?'gone':p.tone==='fatal'?'red':'green';
-   rows+='<span class="foeName '+(gone?'gone':order(k)?'':'accent')+'">'+emblem(k)+e.name+(n>1?' <small>×'+n+'</small>':'')+'</span><span>'+e.hp+'</span><span>'+e.atk+'</span><span>'+e.def+'</span><b class="'+color+'">'+(gone?'已清':p.loss)+'</b><b class="bookGains" title="'+p.desc+'">'+(gone?'—':p.threshold)+'</b><b class="counter">'+(gone?'—':p.count)+'</b>';
+   rows+='<div class="foeRow"><span class="foeName '+(gone?'gone':order(k)?'':'accent')+'">'+emblem(k)+e.name+(n>1?' <small>×'+n+'</small>':'')+'</span><span data-stat="血">'+e.hp+'</span><span data-stat="攻">'+e.atk+'</span><span data-stat="防">'+e.def+'</span><b class="'+color+'" data-stat="损血">'+(gone?'已清':p.loss)+'</b><b class="bookGains" data-stat="临界" title="'+p.desc+'">'+(gone?'—':p.threshold)+'</b><b class="counter" data-stat="反击">'+(gone?'—':p.count)+'</b>';
    if(e.trait){
     const preview=!gone&&e.xp&&s.xp+e.xp>=next&&s.f>=3&&damage(s,k)<s.hp;
    rows+='<div class="trait"><span class="'+(e.first?'red':'')+'">'+e.trait+'</span>'+
       (e.xp?'<span class="gain">'+(preview?'击败可升级　':'')+'经验 +'+e.xp+'</span>':'')+'</div>'
    }
+   rows+='</div>';
  }
  const tabs=labels.map((v,i)=>'<button data-level="'+i+'" title="'+v+'" class="'+(i===f?'primary':'')+'">'+(i+1)+'F</button>').join('');
  dialog('怪物图鉴',(f===-1?'':'<div class="floortabs">'+tabs+'</div>')+'<h3 class="areaTitle">'+floorTitle(f)+'<small>攻 '+s.atk+'　防 '+s.def+'</small></h3>'+
@@ -760,7 +893,8 @@ function saves(){
 }
 function help(){
  dialog('玩法说明','<div class="lessonLink"><b>第 0 层 · 启程练习场</b><button id="replayTutorial">'+(s.f===-1?'重新练习':'重温教学')+'</button></div>'+
- '<p>沿亮框提示练习开门、拾取和逐回合战斗。练习结束会回到原进度。从一楼起，碰到怪物直接结算。</p>'+
+ '<p>第 0 层固定逐回合战斗，练习结束回到原进度。正篇默认快战，点顶部「逐回合」可在全塔观看战斗。「本场速战」只跳过当前战斗的剩余回合。</p>'+
+ '<div class="lessonLink"><b>白字 +2/+6 怎么读</b><button id="reviewGem">看宝石对比</button></div>'+
  '<p>击败三楼领主，继承余血和攻防进入沉钟铸城。同章楼梯可往返。进入四楼后可点「重新开始」重试本章。</p>'+
  '<div class="box"><p>'+emblem('K')+' '+emblem('i_b')+' '+emblem('i_r')+' 黄、蓝、红钥匙各开同色门。全塔 14 把黄、7 把蓝、3 把红，每扇普通门都有对应的钥匙。图鉴能查看本层剩余数量。</p>'+
  '<p>'+emblem('i_st')+' '+emblem('i_sf')+' '+emblem('i_sm')+' 四、五、七楼各有一枚钟印。集齐三枚，打开八楼紫色三印门，击败铸王。</p>'+
@@ -770,11 +904,12 @@ function help(){
  '<p><b class="accent">红旗标出守关怪。</b>五楼两井打通任一边即可上楼，另一边可留待折返。五楼两间蓝门房分别加攻和加防。六楼排水井的两把蓝钥匙能用来补拿装备或回五楼开门。</p>'+
  '<p>'+emblem('i_r')+' 炉印室的红钥匙可先开六楼水银井或断流槽。到七楼的矿印室拿到下一把，再回六楼开另一扇。</p>'+
  '<p><b class="green">四楼起，除铸王外每只怪给 1 经验。</b>先扣血再升级，每级攻防各 +2。累计经验达到 '+Tower.thresholds.slice(1).join('、')+' 时依次升至 2～'+Tower.thresholds.length+' 级。首次升级另补齐教程继承值距 15 攻、12 防的差额，保留本章所有加成。</p>'+
- '<p>怪物脚下白字是攻击临界，<b class="counter">蓝字是反击次数</b>，右下角是预计损血，红字表示打不过。'+twoGains+' 只剩一档就显示一个数，一击击败时留空。损血为 ∞ 时第一档是破防。</p>'+
+ '<p>数字牌的小三角指向对应怪物。白字是攻击临界，<b class="counter">蓝字是反击次数</b>，右下角是预计损血，红字表示打不过。'+twoGains+' 只剩一档就显示一个数，一击击败时留空。损血为 ∞ 时第一档是破防。</p>'+
  '<p>通常你先手。标有「先」的弓手额外射一箭。敌人每次攻击有伤害时，加 1 防能省下与反击次数相同的血。图鉴可查每种怪物的特点和经验。</p>'+
- '<p>轻按方向走一格，按住连走，松开即停。关闭连走后每按一次走一格。点地图可自动寻路，途中可以改道。轻点怪物或门直接结算。手机长按怪物、电脑悬停可看放大图和两档反击预报。</p>'+
+ '<p>轻按方向走一格，按住连走，松开即停。点地图自动寻路，途中可以改道。手机点「放大」后可拖动地图查看，移动时视角跟随勇士。长按怪物或用鼠标悬停可看两档反击预报。</p>'+
  '<p><b class="accent">通关评分</b>　登顶得 5000 分，每点余血加 30 分，每点经验加 20 分。步数、时间和撤销不扣分。6000 分为 A，7500 分为 S，9000 分为 SS，10000 分为 SSS，低于 6000 分为 B。</p>'+
- '<p class="muted">方向键或 WASD 移动，Esc 停止，G 连走，Z 撤销，B 图鉴，V 战损，P 存档。顶部音符切换背景音乐（N），喇叭切换音效（M）。</p>',[['继续探索',null,true]],true);
+ '<p class="muted">方向键或 WASD 移动，Esc 停止，G 连走，R 逐回合，Z 撤销，B 图鉴，V 战损，P 存档。顶部音符切换背景音乐（N），喇叭切换音效（M）。</p>',[['继续探索',null,true]],true);
+ $('#reviewGem').onclick=()=>compareGem(true);
  $('#replayTutorial').onclick=()=>{modal.close();beginPractice()}
 }
 // 按真实行动顺序复盘。只需回放发生过的事件，存档无需保留第二份战斗日志。
@@ -816,10 +951,11 @@ function victory(){
   [['查看地图'],['再来一局',reset,true]],true)
 }
 $('#close').onclick=()=>modal.close();
-modal.addEventListener('cancel',ev=>{if(s.duel){ev.preventDefault();retreat()}});
+modal.addEventListener('cancel',ev=>{if(s.duel){ev.preventDefault();retreat()}else if(s.won&&$('#duel')){ev.preventDefault();victory()}});
+modal.addEventListener('close',()=>{if(s.won&&$('#duel')&&!modal.open)victory()});
 modal.addEventListener('keydown',ev=>{if(ev.repeat&&s.duel)ev.preventDefault()});
 modal.addEventListener('click',ev=>{if(ev.target===modal&&!s.duel){let r=modal.getBoundingClientRect();if(ev.clientX<r.left||ev.clientX>r.right||ev.clientY<r.top||ev.clientY>r.bottom)modal.close()}});
-const commands={book,saves,undo,reset,help,glide:()=>toggle('glide'),showLoss:()=>toggle('badges'),sound:()=>toggle('audio'),music:()=>toggle('music')};
+const commands={book,saves,undo,reset,help,glide:()=>toggle('glide'),showLoss:()=>toggle('badges'),sound:()=>toggle('audio'),music:()=>toggle('music'),roundMode:()=>toggle('rounds'),zoom:()=>toggle('zoom')};
 for(let [id,fun] of Object.entries(commands))$('#'+id).onclick=()=>{
  if(!['sound','music','showLoss'].includes(id)){halt();fx('ui')}
  fun()
@@ -831,7 +967,7 @@ document.addEventListener('keydown',e=>{
  if(arrows[k]){e.preventDefault();if(!e.repeat)direction(arrows[k],e.code||k);return}
  if(k==='escape'||k===' '&&active){e.preventDefault();halt();return}
  if(e.repeat)return;
- let cmd={b:'book',z:'undo',p:'saves',m:'sound',n:'music',v:'showLoss',h:'help',g:'glide'}[k];
+ let cmd={b:'book',z:'undo',p:'saves',m:'sound',n:'music',v:'showLoss',h:'help',g:'glide',r:'roundMode'}[k];
  if(cmd){e.preventDefault();$('#'+cmd).click()}
 });
 window.addEventListener('keyup',e=>release(e.code||e.key.toLowerCase()),true);

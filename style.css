@@ -37,6 +37,25 @@ nav{gap:12px}
 .mapFrame{position:relative;grid-area:game;height:var(--side);width:var(--side);padding:12px;background:#1a1b34;box-shadow:inset 0 0 0 2px #947348,inset 0 0 0 4px #47344a,inset 0 0 0 6px #302e48,inset 0 0 0 7px #73748a,0 0 0 3px #0b0d1c,0 9px 27px #02040e87;border:2px solid #ffdb91}
 #map{display:block;width:100%;height:100%;image-rendering:pixelated;touch-action:none;box-shadow:0 0 0 3px #080b1c;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .tiles{position:relative;width:100%;height:100%;container-type:inline-size}
+body>svg[aria-hidden="true"]{width:0;height:0;pointer-events:none}
+.viewport{position:absolute;inset:0;overflow:clip;box-shadow:0 0 0 2px #080b1c}
+.scene{width:100%;aspect-ratio:1;position:relative;container-type:inline-size}
+#roundMode i{display:block;width:26px;height:15px;border-radius:8px;background:#080d21;box-shadow:inset 0 0 0 1px #8089ae;padding:3px}
+#roundMode i:before{content:'';display:block;width:9px;height:9px;background:#d1d7ed;border-radius:50%}
+#roundMode[aria-pressed=true],#zoom[aria-pressed=true]{color:var(--mint);border-color:var(--mint)}
+#roundMode[aria-pressed=true] i{background:#85e6c6;box-shadow:none}
+#roundMode[aria-pressed=true] i:before{background:#102845;transform:translateX(11px)}
+#zoom,#zoom[aria-pressed=true] .plus{display:none}
+@media(max-width:820px),(max-height:580px) and (orientation:landscape){
+ .scene{width:115.04425%;transform:translate(-6.53846%,-6.53846%)}
+ .zoomed .scene{width:185.71429%}
+ #zoom{display:inline-flex;padding:0 7px;gap:3px;font-size:14px;height:34px;color:#f7dc9c}
+ #zoom svg{width:17px;height:17px}
+ .wordmark img{display:none}
+ .wordmark h1{font-size:clamp(17px,5vw,25px);white-space:nowrap}
+ nav{gap:5px}
+ #roundMode{gap:4px}
+}
 #badges{position:absolute;inset:0;display:grid;grid-template:repeat(13,1fr)/repeat(13,1fr);pointer-events:none}
 .monsterTag,.itemTag{
   align-self:end;justify-self:end;display:grid;justify-items:end;
@@ -116,7 +135,8 @@ dialog.wide{width:min(560px,94vw)}
 .red{color:#ff9291}.green{color:var(--mint)}
 .box{background:#0d1226;padding:13px 16px;border:1px solid #434765;border-radius:3px;margin:12px 0}
 .enemies{display:grid;grid-template-columns:1fr 50px 50px 50px 64px 62px;font-size:15px;align-items:center;font-variant-numeric:tabular-nums}
-.enemies>*{border-bottom:1px solid #3b415f;padding:11px 0;text-align:right;min-height:42px;line-height:24px}
+.foeRow{display:contents}
+.enemies>small,.foeRow>*{border-bottom:1px solid #3b415f;padding:11px 0;text-align:right;min-height:42px;line-height:24px}
 .enemies>small{color:var(--fog)}
 .enemies i{margin-right:7px}
 .enemies .gone{color:#919bb5}
@@ -248,16 +268,30 @@ dialog.wide{width:min(560px,94vw)}
 #tip i{width:64px;height:64px;background-color:#252b43;box-shadow:inset 0 0 0 1px #555c78}
 #tip strong{display:block;color:var(--wax);font-size:16px}
 #map{-webkit-touch-callout:none}
-/* 每格上部 40px 绘制敌人，脚下约 24px 排两行数据。 */
-.monsterTag{position:relative;display:flex;flex-direction:column;justify-content:flex-end;place-self:stretch;min-width:0;margin:0;font-size:1.85cqw;letter-spacing:-.035em;line-height:1;text-shadow:none;-webkit-text-stroke:.16em #090b1c}
-.monsterTag b{line-height:1;white-space:nowrap}
-.monsterTag .breakpoints,.monsterTag .cost{display:flex;align-items:center;justify-content:center;height:1.55cqw;background:#0f1126db}
-.monsterTag .cost{justify-content:space-between;padding:0 .24cqw .10cqw}
-.monsterTag .compact b{font-size:.91em}
-.monsterTag .counter{font-size:.96em}
-.monsterTag .breakpoints{font-size:.95em;color:#fff}
-.monsterTag .breakpoints[data-digits="8"]{font-size:.85em}
-.monsterTag.first:before{content:"先";position:absolute;top:0;left:1px;color:#ff9884;font:bold .97em/1 "Microsoft YaHei",sans-serif}
+/* 每只怪占一整格，独立数字牌的三角指向相邻的怪物。 */
+.monsterTag{
+  position:relative;display:flex;flex-direction:column;place-self:center;align-items:stretch;
+  width:100%;min-width:0;margin:0;padding:.17cqw .12cqw .2cqw;
+  background:#0a1126;border-radius:.55cqw;box-shadow:0 0 0 1px #635f68,inset 0 0 0 1px #242f4c;
+  font:800 2.57cqw/1.01 Arial,sans-serif;letter-spacing:-.045em;
+  -webkit-text-stroke:0;text-shadow:none;--point:#ffe3a1
+}
+.monsterTag:after{content:'';position:absolute;display:block;border:.76cqw solid transparent;pointer-events:none}
+.monsterTag[data-side=below]{align-self:start;margin-top:.27cqw}
+.monsterTag[data-side=above]{align-self:end;margin-bottom:.27cqw}
+.monsterTag[data-side=below]:after{left:40%;bottom:100%;border-bottom-color:var(--point);border-top:0}
+.monsterTag[data-side=above]:after{left:40%;top:100%;border-top-color:var(--point);border-bottom:0}
+.monsterTag[data-side=left]:after{left:100%;top:calc(50% - .76cqw);border-left-color:var(--point);border-right:0}
+.monsterTag[data-side=right]:after{right:100%;top:calc(50% - .76cqw);border-right-color:var(--point);border-left:0}
+.monsterTag b{font-weight:800;line-height:1;white-space:nowrap}
+.monsterTag .cost{display:flex;justify-content:space-between;gap:.18cqw;padding:0 .14cqw;width:calc(100% / var(--fit));transform:scaleX(var(--fit));transform-origin:left}
+.monsterTag .breakpoints{color:#fff;align-self:center;width:max-content}
+.monsterTag .breakpoints[data-digits="6"]{transform:scaleX(.82)}
+.monsterTag .breakpoints[data-digits="7"]{transform:scaleX(.69)}
+.monsterTag .breakpoints[data-digits="8"]{transform:scaleX(.59)}
+.monsterTag:has(.badgeTrait){margin-block:0;font-size:2.48cqw}
+.badgeTrait{font-size:.77em;line-height:1;display:flex;justify-content:center;gap:5%;color:#ff9d91}
+.badgeTrait .flag{display:block;width:1.48em;height:.91em;clip-path:polygon(0 0,100% 0,78% 51%,100% 100%,0 100%);background:linear-gradient(to right,#ffe499 0 14%,#d93c4a 14%)}
 .bonusTag.atk{color:#ffb380}
 .bonusTag.def,.bonusTag.blue{color:#9addff}
 .bonusTag.keys,.bonusTag.seals{color:#ffe78c}
@@ -280,7 +314,7 @@ dialog.wide{width:min(560px,94vw)}
 .enemies{grid-template-columns:1fr 44px 38px 38px 54px 76px 47px;margin-bottom:14px}
 .bookGains{white-space:nowrap;font-family:Arial,sans-serif}
 .enemies>:first-child,.enemies .foeName{text-align:left}
-.enemies.detailed>span,.enemies.detailed>b{border:0;padding-bottom:1px;min-height:0}
+.enemies.detailed .foeRow>span,.enemies.detailed .foeRow>b{border:0;padding-bottom:1px;min-height:0}
 .enemies .trait{grid-column:1/-1;text-align:left;display:flex;align-items:center;justify-content:space-between;color:var(--fog);font-size:.9em;line-height:1.45;min-height:0;padding:1px 0 9px}
 .gain{color:var(--mint)}
 .enemies .counter{color:#87e4ff}
@@ -350,7 +384,7 @@ dialog.wide{width:min(560px,94vw)}
  .areaTitle{margin-top:12px}
  .enemies .trait{padding-bottom:6px}
  .enemies{grid-template-columns:1fr 29px 25px 25px 34px 56px 29px;font-size:12px}
- .enemies>*{padding-block:5px;min-height:35px}
+ .enemies>small,.foeRow>*{padding-block:5px;min-height:35px}
  .floortabs button{font-size:13px}
  .enemies small{font-size:11px}
  #content .choices{gap:7px}
@@ -374,8 +408,6 @@ dialog.wide{width:min(560px,94vw)}
  .second .status .row i{width:16px}
 }
 @container(max-width:420px){
- .monsterTag{font-size:2.04cqw;letter-spacing:-.045em;-webkit-text-stroke:.10em #090b1c}
- .monsterTag .breakpoints,.monsterTag .cost{height:1.56cqw}
  #tip{font-size:12px;padding:6px 8px}
 }
 @media (max-height:580px) and (orientation:landscape){
@@ -460,6 +492,14 @@ dialog.wide{width:min(560px,94vw)}
 @keyframes riposte{45%{transform:translateX(-10px)}}
 @keyframes hpLoss{from{width:var(--before)}}
 @keyframes reply{0%,40%{opacity:.15}}
+.strikes .heroHit b{color:#9ceaeb}
+.strikes .enemyHit b{color:#ffaf9a}
+@media(prefers-reduced-motion:no-preference){
+ #duel[data-first=true] .combatant:last-child [data-s]{animation:riposte .30s ease-out,impact .32s .34s ease-out}
+ #duel[data-first=true] .combatant:first-child [data-s]{animation:impact .32s ease-out,jab .28s .32s ease-out}
+ #duel[data-first=true] .combatant:first-child .duelTrack i{animation-delay:.12s}
+ #duel[data-first=true] .combatant:last-child .duelTrack i{animation-delay:.46s}
+}
 @media(max-width:375px){
  .versus{grid-template-columns:1fr 26px 1fr;margin-block:10px}
  .versus>span{font-size:16px}
@@ -484,4 +524,235 @@ dialog.wide{width:min(560px,94vw)}
  #content .roundTip{margin:0;font-size:13px}
  #duel+.choices{margin-top:6px}
  #duel+.choices button{min-height:34px}
+}
+
+/* 教学里把同一个石卫的两行角标放大，白、蓝、黄与地图一致。 */
+.sampleMonster{display:grid;justify-items:center;width:100%;background:#10172a;color:#fff;font:900 clamp(13px,2.45cqw,19px)/1.04 Arial,sans-serif;padding:0 4px 3px}
+.sampleMonster>span{display:flex;justify-content:space-between;width:100%}
+.sampleMonster .loss{color:#ffe266}
+.sampleMonster .safe{color:#76ff9f}
+.sampleMonster [data-s]{width:75%;margin:-4% 0 -5%}
+#lessonArt:has(.sampleMonster){aspect-ratio:auto;min-width:62px}
+#lessonArt .sampleMonster i{width:min(75%,7.5cqw)}
+#compareGem{container-type:inline-size}
+#compareGem p{line-height:1.5;margin:0 0 10px}
+#compareGem p:last-child{margin-bottom:0}
+.compareGrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;text-align:center}
+.compareGrid section{display:grid;justify-items:center;gap:5px;padding:10px 1px;background:#11172d;border:1px solid #4b5474;border-radius:4px}
+.compareGrid section+section{background:linear-gradient(#193943,#102332);border-color:#65c0ac}
+.compareGrid .sampleMonster{width:88px;padding-inline:8px;font-size:18px}
+.compareGrid .sampleMonster i{width:56px}
+.compareGrid h3,.compareGrid section>b{font-size:1.07em;color:var(--wax)}
+.compareGrid section+section h3,.compareGrid section+section>b{color:var(--mint)}
+#compareGem .saved{color:var(--mint);font-weight:700;text-align:center;margin:11px 0}
+#compareGem+.choices{margin-top:14px}
+
+/* 小屏时楼层栏提供全图、放大两种比例，按钮和属性用独立字号。 */
+@media(max-width:820px),(max-height:580px) and (orientation:landscape){
+ .floor{padding-inline:3%;gap:8px}
+ .diamonds{display:none}
+ #floorName{white-space:nowrap;letter-spacing:.02em}
+ #skipTutorial,#zoom{height:36px;font-size:14px;line-height:1;padding:0 8px}
+ #skipTutorial{box-shadow:0 2px 0 1px #0b1128}
+ #zoom{box-shadow:0 2px 0 1px #0b1128}
+ #roundMode{font-size:14px;padding:0 6px;gap:4px}
+ #roundMode i{width:8px;height:8px;padding:0;background:#767d96}
+ #roundMode i:before{display:none}
+ #roundMode[aria-pressed=true] i{box-shadow:0 0 6px #8df1c8}
+ #roundMode[aria-pressed=true]{background:#15423f}
+ #glide span,#showLoss span{display:none}
+ #tip{font-size:15px;line-height:1.55;padding:9px 11px}
+ #tip strong{font-size:17px}
+ .itemTag{font-size:3.1cqw;letter-spacing:-.045em}
+ .journal{padding:9px 12px}
+ .logtitle{font-size:16px}
+ #log{font-size:15px;line-height:1.6}
+ #content{font-size:16px}
+ .dhead h2{font-size:19px;letter-spacing:.02em}
+ .dhead{padding:13px 15px}
+ #close{width:36px;height:36px}
+ #content .choices button,.save button{font-size:15px;padding-inline:5px;min-height:44px}
+ .muted,.guide,.save small,.line small{font-size:15px}
+ .roundTitle,.strikes>div,.strikes b,.strikes strong,#content .roundTip{font-size:15px}
+ .duelHp,.duelStats{font-size:14px}
+ .duelHp b{font-size:18px}
+ .strikes{padding:0 8px}
+ .strikes>div{grid-template-columns:auto 1fr auto;gap:3px}
+ .strikes span{text-align:center}
+ .combatant{padding-inline:3px}
+}
+@media(max-width:820px) and (orientation:portrait),(max-width:529px){
+ :root{--side:min(calc(100vw - 16px),590px)}
+ body{padding:max(9px,env(safe-area-inset-top)) 8px max(9px,env(safe-area-inset-bottom))}
+ header{height:42px;margin:0 0 10px}
+ nav{gap:clamp(4px,1.5vw,10px)}
+ .tool{padding:0;width:clamp(32px,9.65vw,44px);height:42px}
+ #roundMode{width:auto}
+ .tool svg{width:21px;height:21px}
+ .wordmark h1{font-size:clamp(16px,5vw,27px);letter-spacing:.015em}
+ .layout,.second .layout{grid-template-columns:minmax(0,1fr) clamp(128px,39vw,165px);grid-template-rows:48px 56px auto 108px auto;gap:10px}
+ .second .layout{grid-template-rows:48px 78px auto 108px auto}
+ .mapFrame{padding:3px;box-shadow:inset 0 0 0 2px #604e41,0 0 0 2px #070c1d}
+ .corner{scale:.66}
+ #floorNo{font-size:24px}
+ #floorName{font-size:18px}
+ .small{font-size:14px}
+ .status,.second .status{font-size:18px}
+ .second .status .row i,.row i{width:26px}
+ .second .keyring,.second .relics{font-size:16px}
+ .second .status .row{gap:3px}
+ .second .keyring{width:93%}
+ .second .growth{margin-left:2%}
+ .pad,.second .pad{gap:6px;grid-template-rows:repeat(2,49px)}
+ .pad svg{width:27px;height:27px}
+ .actions{gap:8px}
+ .actions button{font-size:16px;min-height:44px}
+ .actions button i{display:none}
+ .journal{min-height:86px}
+ #lesson{inset:1.4% 1.5% auto;height:25%;padding:1.1cqw 2.5cqw;gap:.65cqw 2.4cqw}
+ #lessonTitle{font-size:clamp(16px,4.8cqw,22px);letter-spacing:0}
+ #lessonText{font-size:clamp(14px,4.18cqw,18px);line-height:1.38}
+ #lessonCount{font-size:clamp(12px,3.7cqw,16px)}
+ #lessonArt{width:17cqw}
+ #lessonArt .sampleMonster{font-size:clamp(13px,3.8cqw,18px)}
+ #lessonArt .sampleMonster i{width:11.5cqw}
+}
+@media(min-width:440px) and (max-width:820px) and (orientation:portrait){
+ .wordmark img{display:block}
+ .actions button i{display:inline-block}
+}
+@media(max-width:375px){
+ .layout,.second .layout{gap:7px}
+ #roundMode{padding-inline:4px}
+ #floorName{font-size:16px}
+ .status,.second .status{font-size:17px}
+ .second .keyring,.second .relics{font-size:15px}
+ .second .status .row i{width:22px}
+ .floor{gap:6px}
+ #lesson{height:25.5%;column-gap:2cqw;padding-inline:2cqw}
+ #lessonText{font-size:14px;line-height:1.33}
+ #lessonTitle{font-size:16px}
+ #lessonArt:has(.sampleMonster){min-width:54px}
+ #lessonArt .sampleMonster{padding-inline:2px}
+ .dhead{padding:9px 12px}
+ #content{padding:12px 11px 15px}
+ .dhead h2{font-size:17px}
+ .roundTitle,.strikes>div,.strikes b,.strikes strong,#content .roundTip{font-size:14px}
+ .duelStats,.duelHp{font-size:13px}
+ #content .choices button{font-size:14px}
+}
+@media(max-width:349px){
+ nav{gap:4px}
+ .wordmark h1{font-size:16px}
+ #roundMode{font-size:13px;padding-inline:3px}
+ #roundMode i{display:none}
+ .second .keyring,.second .relics{font-size:14px}
+ .second .status .row i{width:20px}
+ #lessonTitle{font-size:15px}
+ #lessonText{font-size:13px}
+ .floor #zoom,.floor #skipTutorial{padding-inline:5px}
+ #content .choices button{font-size:13px}
+}
+@media(max-width:530px) and (max-height:705px) and (orientation:portrait){
+ body{padding-block:5px}
+ header,.tool{height:36px}
+ header{margin-bottom:7px}
+ .layout,.second .layout{grid-template-rows:40px 45px auto 92px auto;gap:6px}
+ .second .layout{grid-template-rows:40px 61px auto 92px auto}
+ .pad,.second .pad{grid-template-rows:repeat(2,43px)}
+ .actions button{min-height:40px;font-size:15px}
+ .actions{padding:1px}
+ .journal,.second .journal{min-height:0;padding:5px 9px}
+ #skipTutorial,#zoom{height:30px}
+ #log{font-size:14px}
+}
+@media(min-width:530px) and (max-height:580px) and (orientation:landscape){
+ :root{--hud:clamp(254px,calc(100vw - 100svh - 52px),378px);--side:min(calc(100vw - var(--hud) - 42px),calc(100svh - 24px))}
+ .layout{grid-template-rows:38px 44px 66px 1fr clamp(60px,20%,105px)}
+ .tool{height:36px;min-width:33px}
+ nav{gap:5px}
+ .wordmark h1{font-size:17px;letter-spacing:0}
+ #floorName{font-size:17px}
+ .status,.second .status{font-size:16px}
+ .second .status .row i{width:21px}
+ .second .growth,.second .keyring,.second .relics{font-size:14px}
+ .actions button{font-size:16px}
+ #log{line-height:1.38;margin-top:3px;font-size:14px}
+ .journal{padding:7px 11px}
+ .logtitle{font-size:14px}
+ #log li:not(:first-child){display:none}
+ .diamonds{display:none}
+ #lesson{height:25%;inset:1% 1.5% auto}
+ #lessonArt .sampleMonster i{width:11cqw}
+ #lessonText{font-size:14px}
+ #lessonTitle{font-size:16px;letter-spacing:0}
+ #lessonCount{font-size:12px}
+}
+@media(min-width:530px) and (max-height:580px) and (max-width:755px) and (orientation:landscape){
+ .wordmark{display:none}
+ header nav{width:100%;justify-content:space-between}
+ #floorName{font-size:15px}
+ .floor{gap:6px}
+ .training #floorName,.training .divline{display:none}
+ .second .growth,.second .keyring,.second .relics{font-size:12px}
+ .second .status .row i{width:17px}
+ .steps.small{display:none}
+ #zoom{margin-left:auto}
+ .training #zoom{margin-left:0}
+}
+@media(min-width:530px) and (max-height:364px) and (orientation:landscape){
+ .layout{grid-template-rows:34px 36px 55px 1fr 36px;row-gap:6px}
+ #skipTutorial,#zoom{height:28px}
+ .logtitle{display:none}
+ #log{margin:0;font-size:13px}
+ #lessonText{font-size:13px}
+ #lessonTitle{font-size:14px}
+}
+
+@media(max-width:520px){
+ dialog,dialog.wide{width:calc(100vw - 16px);max-width:calc(100vw - 16px);max-height:95svh}
+ .enemies{display:block;font-size:15px}
+ .enemies>small{display:none}
+ .foeRow{display:grid;grid-template-columns:repeat(3,1fr) minmax(30%,auto);align-items:baseline;gap:3px;padding:11px 0;border-bottom:1px solid #444c68}
+ .enemies .foeRow>*{min-height:0;padding:0;margin:0;border:none;text-align:left;white-space:nowrap}
+ .foeRow .foeName{grid-row:1;grid-column:1/3;font-size:16px;font-weight:700}
+ .foeRow .foeName i{display:inline-block;width:28px}
+ .foeRow b[data-stat="损血"]{grid-row:1;grid-column:3}
+ .foeRow .counter{grid-row:1;grid-column:4;justify-self:end}
+ .foeRow .bookGains{justify-self:end}
+ .foeRow [data-stat]:before{content:attr(data-stat) " ";font-size:14px;font-weight:400;color:#c1c9e3}
+ .enemies .foeRow .trait{font-size:14px;white-space:normal;flex-wrap:wrap}
+ .floortabs button{min-height:38px;font-size:15px}
+ .roomKeys,.roomKeys span{font-size:14px}
+ .roomKeys span i{width:20px}
+ #reviewGem,#replayTutorial{font-size:15px;padding:7px 9px}
+ .compareGrid{gap:6px}
+}
+@media(max-width:360px){
+ .foeRow .foeName{font-size:15px}
+ .foeRow .foeName i{width:20px}
+ .foeRow [data-stat]:before{font-size:13px}
+ .foeRow .bookGains{font-size:14px}
+}
+@media(max-height:705px) and (orientation:portrait){
+ dialog:has(#compareGem) .dhead{padding-block:4px}
+ dialog:has(#compareGem) #content{padding:7px 10px 12px}
+ #compareGem p{font-size:14px;line-height:1.4;margin:0 0 6px}
+ .compareGrid section{padding:5px 1px;font-size:15px;gap:2px}
+ .compareGrid .sampleMonster{font-size:16px}
+ .compareGrid .sampleMonster i{width:43px}
+ #compareGem+.choices{margin-top:8px}
+}
+@media(max-height:580px) and (orientation:landscape){
+ dialog:has(#compareGem){width:min(96vw,760px);max-height:96svh}
+ dialog:has(#compareGem) .dhead{padding:3px 13px}
+ dialog:has(#compareGem) #content{padding:8px 12px 12px}
+ #compareGem{display:grid;grid-template-columns:1fr 1fr;column-gap:12px;font-size:14px}
+ #compareGem p{line-height:1.4;margin:0 0 4px}
+ .compareGrid{grid-column:1;grid-row:1/5;gap:5px}
+ .compareGrid section{padding:4px 1px;gap:2px}
+ .compareGrid .sampleMonster{font-size:16px}
+ .compareGrid .sampleMonster i{width:40px}
+ #compareGem+.choices{margin-top:7px}
+ #compareGem+.choices button{min-height:35px}
 }
